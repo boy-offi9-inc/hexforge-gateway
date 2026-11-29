@@ -238,5 +238,7 @@ jobs:
             "$archive"
           tar xzf "$archive" mcp-publisher
           rm -f "$archive" "$archive.sigstore.json"
+      - name: Authenticate to the MCP Registry (Actions OIDC)
+        run: ./mcp-publisher login github-oidc
       - name: Publish server.json to the MCP Registry
         run: ./mcp-publisher publish

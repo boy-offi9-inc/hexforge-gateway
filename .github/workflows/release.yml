@@ -211,7 +211,10 @@ jobs:
     # 'login github' flow cannot read organization roles, but Actions OIDC can
     # prove the run comes from a repo owned by the org. No stored secrets.
     needs: [detect, release]
-    if: github.ref == 'refs/heads/main' && (needs.detect.outputs.is_new == 'true' || inputs.force_mcp_publish == true) && inputs.dry_run != true
+    # Normal path: the version is new AND the release job succeeded.
+    # Retry path (force_mcp_publish): the release already exists (so the
+    # release job itself skips), we only need detect to have run.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.dry_run != true && ((needs.release.result == 'success' && needs.detect.outputs.is_new == 'true') || (inputs.force_mcp_publish == true && needs.detect.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write

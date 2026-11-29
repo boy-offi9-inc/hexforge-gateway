@@ -17,6 +17,12 @@
   <a href="https://glama.ai/mcp/servers/boy-offi9-inc/hexforge-gateway"><img src="https://glama.ai/mcp/servers/boy-offi9-inc/hexforge-gateway/badges/score.svg" alt="Glama MCP server score"></a>
 </div>
 
+<div align="center">
+  <a href="docs/images/hexforge-demo.gif"><img src="docs/images/hexforge-demo.gif" alt="HexForge demo: APK to verified report" width="640"></a>
+  <br>
+  <sub>APK in. Verified report out — every evidence citation re-checked against the files it cites.</sub>
+</div>
+
 ---
 
 **HexForge Gateway is an AI-assisted APK reverse-engineering workspace API.**

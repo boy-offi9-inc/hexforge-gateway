@@ -30,11 +30,12 @@
 
 ---
 
-**HexForge Gateway is an AI-assisted APK reverse-engineering workspace API.**
-It dispatches tasks to MCP agents (jadx, apktool, apksigner, adb, frida, ghidra,
-triage, verify-claims, filesystem, MT Manager's APK MCP, AI providers) and streams updates over
-WebSocket. It runs entirely on-device (Termux + MT Manager on Android) or on
-a normal PC — no cloud required.
+**HexForge Gateway is an AI-assisted reverse-engineering workspace API.** It currently ships a deep
+Android toolchain (jadx, apktool, apksigner, adb, frida, ghidra, triage, verify-claims, filesystem,
+MT Manager's APK MCP, AI providers) and streams updates over WebSocket. Every external tool is a
+replaceable backend behind one capability contract, so the same workspace, graph and evidence
+pipeline extends to new targets and toolchains — on a phone (Termux + MT Manager), a normal PC or a
+VPS — no cloud required.
 
 ## What makes it different
 

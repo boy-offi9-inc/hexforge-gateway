@@ -5,10 +5,11 @@ Bus, Job/Workflow Engines, Knowledge Engine, all twelve MCP agents, Auth,
 nine AI providers, Terminal chat, the MCP Server Frontend, the Plugin
 System, local storage, and CI. This page tracks what's still open.
 
-## Release index (1.7.0 – 1.16.0)
+## Release index (1.7.0 – 1.16.1)
 
 | Version | Date | Headline |
 | --- | --- | --- |
+| 1.16.1 | 2026-11-29 | Security sweep: CodeQL fixes, trivy-action SHA-pinned to v0.35.0, registry manifest, broadened docs |
 | 1.16.0 | 2026-11-28 | Safe-by-default: localhost bind, refuse remote-without-auth, /health degraded + hostExposure |
 | 1.15.3 | 2026-11-28 | Traverse name-vs-id fix + external-superclass graph fix (real-APK E2E) |
 | 1.15.2 | 2026-11-28 | Runtime-image fixes: Ghidra wrapper, compose healthcheck |

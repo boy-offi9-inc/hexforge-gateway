@@ -5,6 +5,15 @@ Knowledge Engine, the MCP agents, Auth, AI providers, Terminal chat, MCP Server
 Frontend, Plugin System) predates v1.3.27 — see `docs/ARCHITECTURE.md` for the
 full picture.
 
+## 1.16.1 — 2026-11-29
+- fix(security): XML well-formedness check detects unterminated comments/CDATA before stripping
+  instead of after (CodeQL #20); `stripGenerics` is a single-pass depth counter (CodeQL #23).
+- ci: trivy-action pinned by commit SHA to v0.35.0, out of the March 2026 trivy-action
+  credential-compromise range (Dependabot alert #19).
+- docs: README intro frames HexForge as a reverse-engineering workspace whose capability contract
+  extends beyond the current Android toolchain; `server.json` added for the official MCP Registry;
+  CodeQL false-positive dismissal rationale documented (docs/CODEQL_DISMISSALS.md).
+- Glama listing badge removed from the README header (listing itself is claimed and verified).
 ## 1.16.0 — 2026-11-28
 - Safe-by-default binding: `HOST` now defaults to `127.0.0.1`; a non-loopback
   `HOST` with auth off **refuses to start** on bare metal (exit, not a

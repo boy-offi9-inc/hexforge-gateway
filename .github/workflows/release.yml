@@ -174,7 +174,10 @@ jobs:
         # Blocks the release on critical/highs in the published image itself:
         # the artifact we tell people to `docker pull` is the one that gets
         # scanned, every release, not a one-off audit.
-        uses: aquasecurity/trivy-action@0.28.0
+        # Pinned by commit SHA (v0.35.0): the 0.28.0 tag era was covered by the
+        # March 2026 trivy-action credential-compromise advisories (GHSA on
+        # aquasecurity/trivy-action) - Dependabot alert #19.
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with:
           image-ref: ghcr.io/${{ github.repository }}:v${{ needs.detect.outputs.version }}
           severity: CRITICAL,HIGH
@@ -182,7 +185,7 @@ jobs:
           ignore-unfixed: true
 
       - name: Trivy scan - runtime image
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with:
           image-ref: ghcr.io/${{ github.repository }}:v${{ needs.detect.outputs.version }}-runtime
           severity: CRITICAL,HIGH

@@ -43,18 +43,22 @@ const MAX_XML_BYTES = 4 * 1024 * 1024;
  * mismatched nesting) that actually happen.
  */
 export function checkXmlWellFormed(text: string): ValidationIssue | null {
-  // fast path: strip comments, CDATA, declarations and processing instructions
+  // fast path: remove comments, CDATA, declarations and processing
+  // instructions - but check for UNTERMINATED ones first, so the removal
+  // below is only ever applied to content that provably has no dangling
+  // delimiter (an unterminated comment surviving into `cleaned` would have
+  // its contents scanned as real elements - exactly the truncated-patch
+  // class this checker exists to catch)
+  const unterminatedComment = text.lastIndexOf("<!--") > text.lastIndexOf("-->");
+  if (unterminatedComment) return { problem: "unterminated comment (missing -->)" };
+  const unterminatedCdata =
+    text.lastIndexOf("<![CDATA[") > text.lastIndexOf("]]>");
+  if (unterminatedCdata) return { problem: "unterminated CDATA section (missing ]]>)" };
   const cleaned = text
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, "")
     .replace(/<\?[\s\S]*?\?>/g, "")
     .replace(/<!DOCTYPE[^>[]*(\[[\s\S]*?\])?[^>]*>/g, "");
-  // the strip regexes above require closed delimiters, so an unterminated
-  // comment or CDATA section survives into `cleaned` and its contents would
-  // be scanned as real elements - exactly the truncated-patch class this
-  // checker exists to catch, so report it instead of misdiagnosing nesting
-  if (cleaned.includes("<!--")) return { problem: "unterminated comment (missing -->)" };
-  if (cleaned.includes("<![CDATA[")) return { problem: "unterminated CDATA section (missing ]]>)" };
   const stack: string[] = [];
   // tag scanning is a manual linear walk, not a regex: an attribute region
   // with quoted segments can't be expressed as a single backtrack-free

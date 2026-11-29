@@ -137,15 +137,23 @@ const FIELD_RE =
 
 /** Strip generics repeatedly so nested angle brackets (`Map<String, List<int>>`)
  * fully reduce to the raw type instead of leaving stray `<` behind.
+ * Implemented as a depth counter over one pass rather than a replace chain:
+ * O(n), no repeated scans, and nothing regex-shaped is treated as "removed"
+ * (this is type-name normalization, not sanitization).
  * Exported for the accesses indexer. */
 export function stripGenerics(type: string): string {
-  let prev = type;
-  let current = type.replace(/<[^<>]*>/g, "");
-  while (current !== prev) {
-    prev = current;
-    current = current.replace(/<[^<>]*>/g, "");
+  let out = "";
+  let depth = 0;
+  for (const ch of type) {
+    if (ch === "<") {
+      depth++;
+    } else if (ch === ">") {
+      if (depth > 0) depth--;
+    } else if (depth === 0) {
+      out += ch;
+    }
   }
-  return current;
+  return out.trim();
 }
 
 /** Map of field name -> bare declared type for one file. */

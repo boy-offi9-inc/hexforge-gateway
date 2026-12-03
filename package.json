@@ -41,7 +41,7 @@
     "mcp-server-http": "node dist/mcp-server/http.js"
   },
   "dependencies": {
-    "@boy-offi9-inc/reqkit": "^0.9.0",
+    "@boy-offi9-inc/reqkit": "^0.12.1",
     "@fastify/rate-limit": "^11.3.0",
     "@fastify/websocket": "^11.3.7",
     "@supabase/supabase-js": "^2.119.2",

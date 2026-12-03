@@ -38,6 +38,30 @@ Every request the agent sends — `initialize`, `tools/list`, `tools/call` —
 carries `Authorization: Bearer <token>` when a token is configured, and none
 when it isn't, so instances with auth disabled keep working unchanged.
 
+On the phone it looks like this — the service dialog (Local and LAN addresses
+appear once started):
+
+![MT Manager MCP service dialog](images/mt-mcp-service.jpg)
+
+General settings: port, Home folder, floating-ball keep-alive:
+
+![MT Manager MCP general settings](images/mt-mcp-settings-general.jpg)
+
+File capabilities: MT enforces its own per-path read/write rules — the
+gateway documents them, MT enforces them:
+
+![MT Manager MCP file permissions](images/mt-mcp-settings-file.jpg)
+
+Bearer tokens live under Auth; create one per client and revoke from the
+same screen:
+
+![MT Manager MCP auth settings](images/mt-mcp-settings-auth.jpg)
+
+The phone's live log shows every tool call with target, status, duration and
+summary — the fastest way to check what MT actually executed:
+
+![MT Manager MCP live log](images/mt-mcp-live-log.jpg)
+
 MT 2.26.10+ also lets the phone's user switch whole **tool categories** on and
 off at runtime, so the tool list an install reports can shrink at any moment.
 The agent resolves renamed tools against the live `tools/list` (60s cache) and

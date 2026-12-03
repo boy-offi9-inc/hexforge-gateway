@@ -3,7 +3,7 @@
   "name": "io.github.boy-offi9-inc/hexforge-gateway",
   "title": "HexForge Gateway",
   "description": "Reverse-engineering workspace: dispatch analysis tools, build a knowledge graph, verify evidence.",
-  "version": "1.16.1",
+  "version": "1.17.0",
   "websiteUrl": "https://github.com/boy-offi9-inc/hexforge-gateway",
   "repository": {
     "url": "https://github.com/boy-offi9-inc/hexforge-gateway",

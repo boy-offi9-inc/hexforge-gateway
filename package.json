@@ -1,6 +1,6 @@
 {
   "name": "hexforge-gateway",
-  "version": "1.16.1",
+  "version": "1.17.0",
   "description": "Self-hosted reverse-engineering workspace API - orchestrates analysis agents (jadx, apktool, adb, frida, ghidra and more) through a job and workflow engine, exposed as native MCP tools for Claude. No cloud required.",
   "repository": {
     "type": "git",

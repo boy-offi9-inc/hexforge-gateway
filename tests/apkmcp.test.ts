@@ -47,9 +47,11 @@ function fakeMt(options: {
       headers: { "content-type": "application/json", "mcp-session-id": "s1" },
     });
 
+  const seenHeaders: Record<string, string>[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (_url: string, init: { body: string }) => {
+    vi.fn(async (_url: string, init: { body: string; headers?: Record<string, string> }) => {
+      seenHeaders.push({ ...(init.headers ?? {}) });
       const message = JSON.parse(init.body);
       if (message.method === "initialize") return reply(message.id, { capabilities: {} });
       if (message.id === undefined) return new Response(null, { status: 202 });
@@ -71,7 +73,7 @@ function fakeMt(options: {
       return reply(message.id, { structuredContent: { ok: true, data: { called: name } } });
     }),
   );
-  return { calls, toolsListCalls: () => toolsListCalls };
+  return { calls, toolsListCalls: () => toolsListCalls, seenHeaders };
 }
 
 const run = (operation: string, payload: Record<string, unknown> = {}) =>
@@ -296,3 +298,70 @@ describe("apkmcp event-stream responses", () => {
   });
 });
 
+describe("MT Manager bearer authentication (2.26+)", () => {
+  beforeEach(() => clearToolListCache());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.HEXFORGE_MT_MCP_TOKEN;
+  });
+
+  it("sends Authorization: Bearer from the payload on every request", async () => {
+    const mt = fakeMt({ tools: NEW_TOOLS });
+    await apkMcpHandler({
+      id: "t1",
+      workspaceId: "ws1",
+      agent: "apkmcp",
+      operation: "list_available_apks",
+      payload: { authToken: "payload-token" },
+      status: "running",
+      createdAt: "",
+      updatedAt: "",
+    } as McpTask);
+
+    // initialize, notifications/initialized, and the tool call all carry it.
+    expect(mt.seenHeaders.length).toBeGreaterThanOrEqual(3);
+    for (const headers of mt.seenHeaders) {
+      expect(headers["Authorization"]).toBe("Bearer payload-token");
+    }
+  });
+
+  it("falls back to HEXFORGE_MT_MCP_TOKEN when the payload has none", async () => {
+    process.env.HEXFORGE_MT_MCP_TOKEN = "env-token";
+    const mt = fakeMt({ tools: NEW_TOOLS });
+    await run("list_available_apks");
+
+    expect(mt.seenHeaders[0]?.["Authorization"]).toBe("Bearer env-token");
+  });
+
+  it("prefers the payload token over the environment", async () => {
+    process.env.HEXFORGE_MT_MCP_TOKEN = "env-token";
+    const mt = fakeMt({ tools: NEW_TOOLS });
+    await apkMcpHandler({
+      id: "t1",
+      workspaceId: "ws1",
+      agent: "apkmcp",
+      operation: "list_available_apks",
+      payload: { authToken: "payload-token" },
+      status: "running",
+      createdAt: "",
+      updatedAt: "",
+    } as McpTask);
+
+    expect(mt.seenHeaders[0]?.["Authorization"]).toBe("Bearer payload-token");
+  });
+
+  it("sends no Authorization header when auth is not configured", async () => {
+    const mt = fakeMt({ tools: NEW_TOOLS });
+    await run("list_available_apks");
+
+    expect(mt.seenHeaders[0]?.["Authorization"]).toBeUndefined();
+  });
+
+  it("resolveAuthToken trims and ignores blank values", async () => {
+    const { resolveAuthToken } = await import("../src/modules/mcp/agents/apkmcp.agent.js");
+    expect(resolveAuthToken({ authToken: "  tok  " })).toBe("tok");
+    expect(resolveAuthToken({ authToken: "   " })).toBeUndefined();
+    process.env.HEXFORGE_MT_MCP_TOKEN = " env ";
+    expect(resolveAuthToken(undefined)).toBe("env");
+  });
+});

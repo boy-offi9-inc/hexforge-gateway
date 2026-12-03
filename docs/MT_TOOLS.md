@@ -24,6 +24,27 @@ tools can overwrite or delete (including files outside any APK, for `mt_file_*`
 and `mt_zip_*`). Only point the writing and destructive ones at apps and files you
 own or are authorized to modify.
 
+## Connecting (including MT 2.26+ Bearer authentication)
+
+The agent talks **Streamable HTTP** to MT's MCP endpoint (default
+`http://127.0.0.1:8787/mcp`; override per task with `baseUrl`). MT Manager
+2.26 and later can require **Bearer token authentication** — enable it under
+MCP service → Settings → Auth, then give the gateway a token either way:
+
+- per task: `"authToken": "<token>"` in the task payload, or
+- globally: the `HEXFORGE_MT_MCP_TOKEN` environment variable (payload wins).
+
+Every request the agent sends — `initialize`, `tools/list`, `tools/call` —
+carries `Authorization: Bearer <token>` when a token is configured, and none
+when it isn't, so instances with auth disabled keep working unchanged.
+
+MT 2.26.10+ also lets the phone's user switch whole **tool categories** on and
+off at runtime, so the tool list an install reports can shrink at any moment.
+The agent resolves renamed tools against the live `tools/list` (60s cache) and
+fails with a clear "this MT has no tool for X" message naming what it does
+offer — point the AI at `list_tools` and the newer tool's `call_tool` shape in
+that case.
+
 ## APK tools (`mt_apk_*`) - 31
 
 | Tool | MT's title | Access | HexForge operation |

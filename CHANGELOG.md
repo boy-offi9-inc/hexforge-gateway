@@ -5,6 +5,16 @@ Knowledge Engine, the MCP agents, Auth, AI providers, Terminal chat, MCP Server
 Frontend, Plugin System) predates v1.3.27 — see `docs/ARCHITECTURE.md` for the
 full picture.
 
+## 1.17.0 — 2026-12-02
+- feat(mcp): the `apkmcp` agent now authenticates against MT Manager 2.26+'s
+  optional Bearer token auth — `HEXFORGE_MT_MCP_TOKEN` env or a per-task
+  `authToken` payload field (payload wins); every request (`initialize`,
+  `tools/list`, `tools/call`) carries the header when configured, none when not
+  (issue #34).
+- docs: MT_TOOLS.md gains a Connecting section (bearer auth wiring, MT
+  2.26.10+ tool-category toggles and how the agent degrades when a category is
+  switched off mid-session).
+
 ## 1.16.1 — 2026-11-29
 - fix(security): XML well-formedness check detects unterminated comments/CDATA before stripping
   instead of after (CodeQL #20); `stripGenerics` is a single-pass depth counter (CodeQL #23).

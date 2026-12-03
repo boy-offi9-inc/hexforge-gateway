@@ -37,6 +37,17 @@ import type { McpTask } from "../../../core/types.js";
  */
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:8787/mcp";
+
+/**
+ * MT Manager 2.26+ can require Bearer token authentication for its MCP
+ * service. The token comes from the payload ("authToken") or the
+ * HEXFORGE_MT_MCP_TOKEN environment variable; when neither is set the
+ * request goes out unauthenticated, which still works against MT
+ * instances with auth disabled.
+ */
+export function resolveAuthToken(payload?: { authToken?: string }): string | undefined {
+  return payload?.authToken?.trim() || process.env.HEXFORGE_MT_MCP_TOKEN?.trim() || undefined;
+}
 const PROTOCOL_VERSION = "2025-03-26";
 
 // How long to wait for the matching response on an event-stream reply.
@@ -65,12 +76,14 @@ async function sendMcpMessage(
   baseUrl: string,
   message: JsonRpcMessage,
   sessionId?: string,
+  authToken?: string,
 ): Promise<{ result?: any; error?: any; sessionId?: string }> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Accept: "application/json, text/event-stream",
   };
   if (sessionId) headers["Mcp-Session-Id"] = sessionId;
+  if (authToken) headers["Authorization"] = `Bearer ${authToken}`;
 
   const res = await fetch(baseUrl, {
     method: "POST",
@@ -146,7 +159,7 @@ async function sendMcpMessage(
   };
 }
 
-async function initSession(baseUrl: string): Promise<string | undefined> {
+async function initSession(baseUrl: string, authToken?: string): Promise<string | undefined> {
   const initResult = await sendMcpMessage(baseUrl, {
     jsonrpc: "2.0",
     id: 1,
@@ -156,14 +169,14 @@ async function initSession(baseUrl: string): Promise<string | undefined> {
       capabilities: {},
       clientInfo: { name: "hexforge-gateway", version: "0.1.0" },
     },
-  });
+  }, undefined, authToken);
 
   if (initResult.error) {
     throw new Error(`MCP initialize failed: ${JSON.stringify(initResult.error)}`);
   }
 
   const sessionId = initResult.sessionId;
-  await sendMcpMessage(baseUrl, { jsonrpc: "2.0", method: "notifications/initialized" }, sessionId);
+  await sendMcpMessage(baseUrl, { jsonrpc: "2.0", method: "notifications/initialized" }, sessionId, authToken);
   return sessionId;
 }
 
@@ -197,6 +210,7 @@ async function callTool(
   sessionId: string | undefined,
   toolName: string,
   args: Record<string, unknown>,
+  authToken?: string,
 ): Promise<unknown> {
   const { result, error } = await sendMcpMessage(
     baseUrl,
@@ -207,6 +221,7 @@ async function callTool(
       params: { name: toolName, arguments: args },
     },
     sessionId,
+    authToken,
   );
   if (error) throw new Error(`${toolName} failed: ${JSON.stringify(error)}`);
 
@@ -256,6 +271,7 @@ export function pickToolName(
 async function availableTools(
   baseUrl: string,
   sessionId: string | undefined,
+  authToken?: string,
 ): Promise<Set<string> | undefined> {
   const cached = toolLists.get(baseUrl);
   if (cached && Date.now() - cached.at < TOOL_LIST_TTL_MS) return cached.names;
@@ -264,6 +280,7 @@ async function availableTools(
     baseUrl,
     { jsonrpc: "2.0", id: newRequestId(), method: "tools/list" },
     sessionId,
+    authToken,
   );
   if (error || !Array.isArray(result?.tools)) return undefined;
 
@@ -287,8 +304,9 @@ async function resolveToolName(
   sessionId: string | undefined,
   operation: string,
   candidates: readonly string[],
+  authToken?: string,
 ): Promise<string> {
-  const available = await availableTools(baseUrl, sessionId);
+  const available = await availableTools(baseUrl, sessionId, authToken);
   if (!available) return candidates[0] as string;
 
   const picked = pickToolName(candidates, available);
@@ -313,10 +331,11 @@ async function assertSafeToDelete(
   baseUrl: string,
   sessionId: string | undefined,
   workspaceId: string,
+  authToken?: string,
 ): Promise<void> {
   let saved: unknown;
   try {
-    saved = await callTool(baseUrl, sessionId, "mt_apk_workspace_list", {});
+    saved = await callTool(baseUrl, sessionId, "mt_apk_workspace_list", {}, authToken);
   } catch (err) {
     throw new Error(
       `close would delete workspace ${workspaceId}, and MT couldn't confirm it is temporary (${
@@ -339,6 +358,7 @@ async function assertSafeToDelete(
 
 interface ApkMcpPayload {
   baseUrl?: string;
+  authToken?: string; // overrides HEXFORGE_MT_MCP_TOKEN for this task
   tool?: string;
   arguments?: Record<string, unknown>;
   // convenience-operation fields
@@ -361,10 +381,11 @@ interface ApkMcpPayload {
 export async function apkMcpHandler(task: McpTask): Promise<unknown> {
   const payload = task.payload as ApkMcpPayload;
   const baseUrl = payload.baseUrl ?? DEFAULT_BASE_URL;
+  const authToken = resolveAuthToken(payload);
 
   let sessionId: string | undefined;
   try {
-    sessionId = await initSession(baseUrl);
+    sessionId = await initSession(baseUrl, authToken);
   } catch (err) {
     throw new Error(
       `Could not connect to MCP server at ${baseUrl}. Make sure the APK MCP service is running and reachable from this device/network. (${
@@ -379,6 +400,7 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
         baseUrl,
         { jsonrpc: "2.0", id: newRequestId(), method: "tools/list" },
         sessionId,
+        authToken,
       );
       if (error) throw new Error(`tools/list failed: ${JSON.stringify(error)}`);
       return result;
@@ -386,14 +408,14 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
 
     case "call_tool": {
       if (!payload.tool) throw new Error('call_tool requires a "tool" name in the payload');
-      return callTool(baseUrl, sessionId, payload.tool, payload.arguments ?? {});
+      return callTool(baseUrl, sessionId, payload.tool, payload.arguments ?? {}, authToken);
     }
 
     case "list_available_apks": {
       return callTool(baseUrl, sessionId, "mt_apk_list_available_apks", {
         prefix: payload.prefix ?? "",
         limit: payload.limit ?? 50,
-      });
+      }, authToken);
     }
 
     case "open": {
@@ -402,11 +424,11 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
           'open requires a "path": a Home-relative APK path from list_available_apks, "mt://current-apk", "mt://workspace/<id>" (with temporary: false) to reopen a saved workspace, or an absolute path MT allows',
         );
       }
-      const tool = await resolveToolName(baseUrl, sessionId, "open", TOOL_NAMES.open);
+      const tool = await resolveToolName(baseUrl, sessionId, "open", TOOL_NAMES.open, authToken);
       return callTool(baseUrl, sessionId, tool, {
         path: payload.path,
         temporary: payload.temporary ?? false,
-      });
+      }, authToken);
     }
 
     case "list": {
@@ -418,7 +440,7 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
         view: payload.view ?? "zip_entries",
         prefix: payload.prefix ?? "",
         limit: payload.limit ?? 200,
-      });
+      }, authToken);
     }
 
     case "outline_class": {
@@ -432,13 +454,14 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
         sessionId,
         "outline_class",
         TOOL_NAMES.outline_class,
+        authToken,
       );
       return callTool(baseUrl, sessionId, tool, {
         workspaceId: payload.workspaceId,
         editSessionId: payload.editSessionId ?? "",
         locator: payload.locator,
         limit: payload.limit ?? 200,
-      });
+      }, authToken);
     }
 
     case "read_text": {
@@ -455,7 +478,7 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
         maxChars: 49152,
         startLine: 0,
         startColumn: 0,
-      });
+      }, authToken);
     }
 
     case "search": {
@@ -474,18 +497,18 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
         includeMatchOffsets: false,
         limit: payload.limit ?? 50,
         snippetMaxChars: 240,
-      });
+      }, authToken);
     }
 
     case "close": {
       if (!payload.workspaceId) throw new Error('close requires "workspaceId"');
-      const tool = await resolveToolName(baseUrl, sessionId, "close", TOOL_NAMES.close);
+      const tool = await resolveToolName(baseUrl, sessionId, "close", TOOL_NAMES.close, authToken);
       if (tool === "mt_apk_workspace_delete" && !payload.force) {
-        await assertSafeToDelete(baseUrl, sessionId, payload.workspaceId);
+        await assertSafeToDelete(baseUrl, sessionId, payload.workspaceId, authToken);
       }
       return callTool(baseUrl, sessionId, tool, {
         workspaceId: payload.workspaceId,
-      });
+      }, authToken);
     }
 
     default:

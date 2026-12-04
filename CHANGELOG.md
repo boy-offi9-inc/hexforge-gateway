@@ -5,6 +5,16 @@ Knowledge Engine, the MCP agents, Auth, AI providers, Terminal chat, MCP Server
 Frontend, Plugin System) predates v1.3.27 — see `docs/ARCHITECTURE.md` for the
 full picture.
 
+## 1.18.1 — 2026-12-04
+
+- **fix(docker)**: the ghcr image failed its Trivy gate — node's bundled npm
+  ships `tar@7.5.22`, caught by the 2026-12-03 node-tar CVE batch (symlink
+  containment bypass family, fixed in tar >= 8.0.0, no 7.x backport). The
+  image now swaps npm's bundled copy for `tar@8.1.2` after `npm ci`/build
+  (tar 8's API breaks npm 10's reifier, so installs must run on the stock
+  tar first). `server.json`/`package.json` bump re-publishes the image;
+  v1.18.0's GitHub release and MCP Registry entry are unchanged.
+
 ## 1.18.0 — 2026-12-04
 
 ### Security

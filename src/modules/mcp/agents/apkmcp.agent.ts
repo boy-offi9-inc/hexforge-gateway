@@ -73,6 +73,11 @@ interface JsonRpcMessage {
   params?: Record<string, unknown>;
 }
 
+// Same deadline for plain-JSON (non-event-stream) replies and for the fetch
+// itself - a server that accepts the request then goes quiet must not hang
+// the task forever (the SSE path has its own deadline below).
+const JSON_RESPONSE_TIMEOUT_MS = 30_000;
+
 async function sendMcpMessage(
   baseUrl: string,
   message: JsonRpcMessage,
@@ -86,98 +91,122 @@ async function sendMcpMessage(
   if (sessionId) headers["Mcp-Session-Id"] = sessionId;
   if (authToken) headers["Authorization"] = `Bearer ${authToken}`;
 
-  const res = await fetch(baseUrl, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(message),
-  });
+  const deadline = new AbortController();
+  const deadlineTimer = setTimeout(() => deadline.abort(), JSON_RESPONSE_TIMEOUT_MS);
+  try {
+    const res = await fetch(baseUrl, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(message),
+      signal: deadline.signal,
+    });
 
-  const returnedSessionId = res.headers.get("mcp-session-id") ?? undefined;
+    const returnedSessionId = res.headers.get("mcp-session-id") ?? undefined;
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`MCP server responded ${res.status}: ${text.slice(0, 500)}`);
-  }
-
-  // Notifications get no body back.
-  if (message.id === undefined) {
-    return { sessionId: returnedSessionId };
-  }
-
-  const contentType = res.headers.get("content-type") ?? "";
-
-  if (contentType.includes("text/event-stream")) {
-    // The stream may stay open indefinitely for future server pushes, so we
-    // can't wait for it to close (res.text() would hang forever). Read events
-    // as they arrive and stop at the one answering this request's id.
-    //
-    // The deadline has to abort the read itself: a check between reads never
-    // runs when the server goes quiet, because the read just waits. readSSE
-    // cancels the stream when the signal fires. It also handles CRLF framing
-    // and multi-line data fields, which splitting on "\n\n" did not.
-    if (!res.body) throw new Error("MCP server returned an event-stream with no body");
-
-    const timeoutMs = SSE_RESPONSE_TIMEOUT_MS;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-      for await (const evt of readSSE(res, { signal: controller.signal })) {
-        let parsed: any;
-        try {
-          parsed = JSON.parse(evt.data);
-        } catch {
-          continue;
-        }
-
-        if (parsed?.id === message.id) {
-          return {
-            result: parsed.result,
-            error: parsed.error,
-            sessionId: returnedSessionId,
-          };
-        }
-      }
-    } catch (err) {
-      if (controller.signal.aborted) {
-        throw new Error(
-          `Timed out waiting for MCP response to "${message.method}" after ${timeoutMs}ms`,
-        );
-      }
-      throw err;
-    } finally {
-      clearTimeout(timer);
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`MCP server responded ${res.status}: ${text.slice(0, 500)}`);
     }
 
-    throw new Error(`MCP stream ended before a response to "${message.method}" arrived`);
-  }
+    // Notifications get no body back.
+    if (message.id === undefined) {
+      return { sessionId: returnedSessionId };
+    }
 
-  const parsed = await res.json();
-  return {
-    result: parsed.result,
-    error: parsed.error,
-    sessionId: returnedSessionId,
-  };
+    const contentType = res.headers.get("content-type") ?? "";
+
+    if (contentType.includes("text/event-stream")) {
+      // The stream may stay open indefinitely for future server pushes, so we
+      // can't wait for it to close (res.text() would hang forever). Read events
+      // as they arrive and stop at the one answering this request's id.
+      //
+      // The deadline has to abort the read itself: a check between reads never
+      // runs when the server goes quiet, because the read just waits. readSSE
+      // cancels the stream when the signal fires. It also handles CRLF framing
+      // and multi-line data fields, which splitting on "\n\n" did not.
+      if (!res.body) throw new Error("MCP server returned an event-stream with no body");
+
+      const timeoutMs = SSE_RESPONSE_TIMEOUT_MS;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+      try {
+        for await (const evt of readSSE(res, { signal: controller.signal })) {
+          let parsed: any;
+          try {
+            parsed = JSON.parse(evt.data);
+          } catch {
+            continue;
+          }
+
+          if (parsed?.id === message.id) {
+            return {
+              result: parsed.result,
+              error: parsed.error,
+              sessionId: returnedSessionId,
+            };
+          }
+        }
+      } catch (err) {
+        if (controller.signal.aborted) {
+          throw new Error(
+            `Timed out waiting for MCP response to "${message.method}" after ${timeoutMs}ms`,
+          );
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+
+      throw new Error(`MCP stream ended before a response to "${message.method}" arrived`);
+    }
+
+    const parsed = await res.json();
+    return {
+      result: parsed.result,
+      error: parsed.error,
+      sessionId: returnedSessionId,
+    };
+  } catch (err) {
+    if (deadline.signal.aborted) {
+      throw new Error(
+        `Timed out waiting for MCP response to "${message.method}" after ${JSON_RESPONSE_TIMEOUT_MS}ms`,
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(deadlineTimer);
+  }
 }
 
 async function initSession(baseUrl: string, authToken?: string): Promise<string | undefined> {
-  const initResult = await sendMcpMessage(baseUrl, {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "initialize",
-    params: {
-      protocolVersion: PROTOCOL_VERSION,
-      capabilities: {},
-      clientInfo: { name: "hexforge-gateway", version: "0.1.0" },
+  const initResult = await sendMcpMessage(
+    baseUrl,
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: "hexforge-gateway", version: "0.1.0" },
+      },
     },
-  }, undefined, authToken);
+    undefined,
+    authToken,
+  );
 
   if (initResult.error) {
     throw new Error(`MCP initialize failed: ${JSON.stringify(initResult.error)}`);
   }
 
   const sessionId = initResult.sessionId;
-  await sendMcpMessage(baseUrl, { jsonrpc: "2.0", method: "notifications/initialized" }, sessionId, authToken);
+  await sendMcpMessage(
+    baseUrl,
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    sessionId,
+    authToken,
+  );
   return sessionId;
 }
 
@@ -428,7 +457,6 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
     allowedHosts: rawBaseUrl === DEFAULT_BASE_URL ? ["127.0.0.1", "localhost"] : [],
   });
 
-
   let sessionId: string | undefined;
   try {
     sessionId = await initSession(baseUrl, authToken);
@@ -458,10 +486,16 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
     }
 
     case "list_available_apks": {
-      return callTool(baseUrl, sessionId, "mt_apk_list_available_apks", {
-        prefix: payload.prefix ?? "",
-        limit: payload.limit ?? 50,
-      }, authToken);
+      return callTool(
+        baseUrl,
+        sessionId,
+        "mt_apk_list_available_apks",
+        {
+          prefix: payload.prefix ?? "",
+          limit: payload.limit ?? 50,
+        },
+        authToken,
+      );
     }
 
     case "open": {
@@ -471,22 +505,34 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
         );
       }
       const tool = await resolveToolName(baseUrl, sessionId, "open", TOOL_NAMES.open, authToken);
-      return callTool(baseUrl, sessionId, tool, {
-        path: payload.path,
-        temporary: payload.temporary ?? false,
-      }, authToken);
+      return callTool(
+        baseUrl,
+        sessionId,
+        tool,
+        {
+          path: payload.path,
+          temporary: payload.temporary ?? false,
+        },
+        authToken,
+      );
     }
 
     case "list": {
       if (!payload.workspaceId)
         throw new Error('list requires "workspaceId" from a prior "open" call');
-      return callTool(baseUrl, sessionId, "mt_apk_list", {
-        workspaceId: payload.workspaceId,
-        editSessionId: payload.editSessionId ?? "",
-        view: payload.view ?? "zip_entries",
-        prefix: payload.prefix ?? "",
-        limit: payload.limit ?? 200,
-      }, authToken);
+      return callTool(
+        baseUrl,
+        sessionId,
+        "mt_apk_list",
+        {
+          workspaceId: payload.workspaceId,
+          editSessionId: payload.editSessionId ?? "",
+          view: payload.view ?? "zip_entries",
+          prefix: payload.prefix ?? "",
+          limit: payload.limit ?? 200,
+        },
+        authToken,
+      );
     }
 
     case "outline_class": {
@@ -502,12 +548,18 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
         TOOL_NAMES.outline_class,
         authToken,
       );
-      return callTool(baseUrl, sessionId, tool, {
-        workspaceId: payload.workspaceId,
-        editSessionId: payload.editSessionId ?? "",
-        locator: payload.locator,
-        limit: payload.limit ?? 200,
-      }, authToken);
+      return callTool(
+        baseUrl,
+        sessionId,
+        tool,
+        {
+          workspaceId: payload.workspaceId,
+          editSessionId: payload.editSessionId ?? "",
+          locator: payload.locator,
+          limit: payload.limit ?? 200,
+        },
+        authToken,
+      );
     }
 
     case "read_text": {
@@ -516,34 +568,46 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
           'read_text requires "workspaceId" and a "locator" (zip_entry:, axml:, dex_class:, dex_method:, or dex_field:)',
         );
       }
-      return callTool(baseUrl, sessionId, "mt_apk_read_text", {
-        workspaceId: payload.workspaceId,
-        editSessionId: payload.editSessionId ?? "",
-        locator: payload.locator,
-        limit: payload.limit ?? 500,
-        maxChars: 49152,
-        startLine: 0,
-        startColumn: 0,
-      }, authToken);
+      return callTool(
+        baseUrl,
+        sessionId,
+        "mt_apk_read_text",
+        {
+          workspaceId: payload.workspaceId,
+          editSessionId: payload.editSessionId ?? "",
+          locator: payload.locator,
+          limit: payload.limit ?? 500,
+          maxChars: 49152,
+          startLine: 0,
+          startColumn: 0,
+        },
+        authToken,
+      );
     }
 
     case "search": {
       if (!payload.workspaceId || !payload.query) {
         throw new Error('search requires "workspaceId" and a "query"');
       }
-      return callTool(baseUrl, sessionId, "mt_apk_search", {
-        workspaceId: payload.workspaceId,
-        editSessionId: payload.editSessionId ?? "",
-        target: payload.target ?? "overview",
-        query: payload.query,
-        queryType: payload.queryType ?? "literal",
-        caseSensitive: payload.caseSensitive ?? false,
-        matchMode: payload.matchMode ?? "contains",
-        prefix: payload.prefix ?? "",
-        includeMatchOffsets: false,
-        limit: payload.limit ?? 50,
-        snippetMaxChars: 240,
-      }, authToken);
+      return callTool(
+        baseUrl,
+        sessionId,
+        "mt_apk_search",
+        {
+          workspaceId: payload.workspaceId,
+          editSessionId: payload.editSessionId ?? "",
+          target: payload.target ?? "overview",
+          query: payload.query,
+          queryType: payload.queryType ?? "literal",
+          caseSensitive: payload.caseSensitive ?? false,
+          matchMode: payload.matchMode ?? "contains",
+          prefix: payload.prefix ?? "",
+          includeMatchOffsets: false,
+          limit: payload.limit ?? 50,
+          snippetMaxChars: 240,
+        },
+        authToken,
+      );
     }
 
     case "close": {
@@ -552,9 +616,15 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
       if (tool === "mt_apk_workspace_delete" && !payload.force) {
         await assertSafeToDelete(baseUrl, sessionId, payload.workspaceId, authToken);
       }
-      return callTool(baseUrl, sessionId, tool, {
-        workspaceId: payload.workspaceId,
-      }, authToken);
+      return callTool(
+        baseUrl,
+        sessionId,
+        tool,
+        {
+          workspaceId: payload.workspaceId,
+        },
+        authToken,
+      );
     }
 
     default:

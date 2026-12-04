@@ -83,7 +83,12 @@ export async function jadxHandler(task: McpTask): Promise<unknown> {
       ({ stdout, stderr } = await execFileAsync(
         "jadx",
         ["-d", outputDir, "--show-bad-code", apkPath],
-        { maxBuffer: 1024 * 1024 * 20 }, // 20MB buffer for verbose jadx output
+        {
+          maxBuffer: 1024 * 1024 * 20, // 20MB buffer for verbose jadx output
+          // Bounded like the sibling agents (ghidra 30min, apksigner 2min):
+          // a hung jadx must not keep a task alive forever.
+          timeout: 10 * 60 * 1000,
+        },
       ));
     } catch (err) {
       // jadx exits non-zero when a decompile finishes with recoverable

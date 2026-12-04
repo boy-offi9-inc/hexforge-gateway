@@ -167,6 +167,7 @@ async function decodeHandler(task: McpTask): Promise<unknown> {
   try {
     const { stdout, stderr } = await execFileAsync("apktool", args, {
       maxBuffer: 1024 * 1024 * 20,
+      timeout: 10 * 60 * 1000, // bounded: a hung decode must not block a task forever
     });
 
     const files = await listFilesCapped(outputDir);
@@ -252,6 +253,7 @@ async function buildHandler(task: McpTask): Promise<unknown> {
   try {
     const { stdout, stderr } = await execFileAsync("apktool", ["b", inputDir, "-o", outputPath], {
       maxBuffer: 1024 * 1024 * 20,
+      timeout: 15 * 60 * 1000, // builds are slower than decodes; still bounded
     });
 
     // Traceability: the rebuilt APK reports every patch that went into it.

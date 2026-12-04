@@ -56,9 +56,16 @@ function deviceArgs(payload: DeviceScopedPayload): string[] {
   return payload.deviceSerial ? ["-s", payload.deviceSerial] : [];
 }
 
-async function run(args: string[], maxBuffer = 1024 * 1024 * 20) {
+async function run(
+  args: string[],
+  maxBuffer = 1024 * 1024 * 20,
+  // Bounded so a hung adb (device wedged, waiting on a stuck emulator) can't
+  // leave a task running forever. Generous: legitimate device work (installs,
+  // logcat dumps) can be slow, but nothing here needs more than 10 minutes.
+  timeout = 10 * 60 * 1000,
+) {
   try {
-    return await execFileAsync("adb", args, { maxBuffer });
+    return await execFileAsync("adb", args, { maxBuffer, timeout });
   } catch (err) {
     throw friendlyExecError(
       "adb",

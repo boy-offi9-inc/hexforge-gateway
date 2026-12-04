@@ -1,5 +1,6 @@
 import { readSSE } from "@boy-offi9-inc/reqkit";
 import type { McpTask } from "../../../core/types.js";
+import { assertPublicHttpUrl } from "../../../utils/url-guard.js";
 
 /**
  * Generic client for the Model Context Protocol's "Streamable HTTP"
@@ -252,7 +253,29 @@ export const TOOL_NAMES = {
 } as const;
 
 const TOOL_LIST_TTL_MS = 60_000;
+// Cap on how many distinct servers keep a cached tools/list. Without a cap a
+// long-lived process fed many unique baseUrl values would grow the map
+// forever; Map preserves insertion order, so evicting the first key is a
+// simple FIFO eviction.
+const TOOL_LIST_CACHE_MAX = 32;
 const toolLists = new Map<string, { names: Set<string>; at: number }>();
+
+function rememberToolList(baseUrl: string, names: Set<string>): void {
+  while (toolLists.size >= TOOL_LIST_CACHE_MAX) {
+    const oldest = toolLists.keys().next().value;
+    if (oldest === undefined) break;
+    toolLists.delete(oldest);
+  }
+  toolLists.set(baseUrl, { names, at: Date.now() });
+}
+
+/** Current number of cached tool lists. Only tests need this. */
+export function availableToolsCacheSize(): number {
+  return toolLists.size;
+}
+
+// Exposed for tests only: seeding the cache without network access.
+export { rememberToolList };
 
 /** Forgets the cached tool lists. Only tests need this. */
 export function clearToolListCache(): void {
@@ -289,7 +312,7 @@ async function availableTools(
       .map((t: { name?: unknown }) => t?.name)
       .filter((n: unknown) => typeof n === "string"),
   );
-  toolLists.set(baseUrl, { names, at: Date.now() });
+  rememberToolList(baseUrl, names);
   return names;
 }
 
@@ -380,8 +403,31 @@ interface ApkMcpPayload {
 
 export async function apkMcpHandler(task: McpTask): Promise<unknown> {
   const payload = task.payload as ApkMcpPayload;
-  const baseUrl = payload.baseUrl ?? DEFAULT_BASE_URL;
+
+  // Token stripping (MEDIUM fix): the orchestrator's McpTask and the job
+  // engine's Job both hold THIS payload object by reference, and Job is
+  // persisted whole by job-engine persistJob and returned whole by
+  // GET /jobs/:id. resolveAuthToken has already captured the token, so
+  // deleting the field here means every later serialization of the job
+  // (updated snapshots, resume, API responses) sees no token. The one
+  // snapshot that still contains it is the initial persist at job submit
+  // time, which happens before this handler runs - a redaction pass in
+  // job.routes.ts still needs to cover that.
   const authToken = resolveAuthToken(payload);
+  if (payload.authToken !== undefined) delete payload.authToken;
+
+  // SSRF guard (MEDIUM fix): payload.baseUrl is caller-controlled and every
+  // request below now carries an Authorization header, so it must not be
+  // allowed to point at loopback/private/link-local/CGNAT addresses. The
+  // only deliberately-local exemption is the built-in DEFAULT_BASE_URL,
+  // which targets this device's own MT Manager; caller-supplied URLs get
+  // no exemption. (Env/config-based allowlist wiring into config.ts comes
+  // later - the guard takes it as an option parameter for now.)
+  const rawBaseUrl = payload.baseUrl ?? DEFAULT_BASE_URL;
+  const baseUrl = await assertPublicHttpUrl(rawBaseUrl, {
+    allowedHosts: rawBaseUrl === DEFAULT_BASE_URL ? ["127.0.0.1", "localhost"] : [],
+  });
+
 
   let sessionId: string | undefined;
   try {

@@ -19,21 +19,6 @@ const EDGES = "graph_edges";
 
 const localStore = localStorageProvider();
 
-/**
- * The storage layer's collection lock only covers a single file write, not
- * the read -> merge -> write span these merges do. Two concurrent merges on
- * the same entity would both read the same base record and the second write
- * would silently drop the first's artifactIds/attribute overlay. Serializing
- * the whole merge span closes that window (same in-process-only caveat as
- * the storage lock).
- */
-let mergeQueue: Promise<unknown> = Promise.resolve();
-function withMergeLock<T>(fn: () => Promise<T>): Promise<T> {
-  const next = mergeQueue.then(fn, fn);
-  mergeQueue = next.catch(() => undefined);
-  return next;
-}
-
 /** A reference in the graph is invalid. Callers (the routes) turn this into a 400. */
 export class GraphError extends Error {}
 
@@ -68,36 +53,34 @@ export async function upsertEntity(
   }
 
   const id = stableId(input.workspaceId, input.type, input.name);
+  const existing = await localStore.getRecord<GraphEntity>(ENTITIES, id);
   const now = new Date().toISOString();
-  return withMergeLock(async () => {
-    const existing = await localStore.getRecord<GraphEntity>(ENTITIES, id);
 
-    if (existing) {
-      const entity: GraphEntity = {
-        ...existing,
-        attributes: { ...existing.attributes, ...input.attributes },
-        artifactIds: [...new Set([...existing.artifactIds, ...artifactIds])],
-        updatedAt: now,
-      };
-      await localStore.upsertRecord(ENTITIES, entity);
-      eventBus.emit("graph.entity_upserted", { entity, created: false });
-      return { entity, created: false };
-    }
-
+  if (existing) {
     const entity: GraphEntity = {
-      id,
-      workspaceId: input.workspaceId,
-      type: input.type,
-      name: input.name,
-      attributes: input.attributes ?? {},
-      artifactIds,
-      createdAt: now,
+      ...existing,
+      attributes: { ...existing.attributes, ...input.attributes },
+      artifactIds: [...new Set([...existing.artifactIds, ...artifactIds])],
       updatedAt: now,
     };
     await localStore.upsertRecord(ENTITIES, entity);
-    eventBus.emit("graph.entity_upserted", { entity, created: true });
-    return { entity, created: true };
-  });
+    eventBus.emit("graph.entity_upserted", { entity, created: false });
+    return { entity, created: false };
+  }
+
+  const entity: GraphEntity = {
+    id,
+    workspaceId: input.workspaceId,
+    type: input.type,
+    name: input.name,
+    attributes: input.attributes ?? {},
+    artifactIds,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await localStore.upsertRecord(ENTITIES, entity);
+  eventBus.emit("graph.entity_upserted", { entity, created: true });
+  return { entity, created: true };
 }
 
 export async function getEntity(id: string): Promise<GraphEntity | null> {
@@ -224,50 +207,33 @@ export async function traverseGraph(
   const entities = new Map<string, GraphEntity>([[root.id, root]]);
   const edges: TraversalResult["edges"] = [];
   let truncated = false;
-
-  // One pass over this workspace's edges builds the adjacency map; the old
-  // per-frontier-node listEdges call re-scanned the whole collection for
-  // every node, which was O(nodes x edges) on real APK graphs.
-  const adjacency = new Map<string, GraphEdge[]>();
-  for (const e of await listEdges(workspaceId, { relation })) {
-    for (const end of e.from === e.to ? [e.from] : [e.from, e.to]) {
-      const list = adjacency.get(end);
-      if (list) list.push(e);
-      else adjacency.set(end, [e]);
-    }
-  }
-
-  const seenEdges = new Set<string>();
-  const seenNodes = new Set<string>([root.id]);
   let frontier = [root.id];
 
-  for (let hop = 0; hop < hops && frontier.length > 0 && !truncated; hop++) {
+  for (let hop = 0; hop < hops && frontier.length > 0; hop++) {
     const next: string[] = [];
     for (const nodeId of frontier) {
-      for (const edge of adjacency.get(nodeId) ?? []) {
+      const found = await listEdges(workspaceId, { entityId: nodeId, relation });
+      for (const edge of found) {
+        const neighborId = edge.from === nodeId ? edge.to : edge.from;
         const outgoing = edge.from === nodeId;
         if (direction === "out" && !outgoing) continue;
         if (direction === "in" && outgoing) continue;
-        if (seenEdges.has(edge.id)) continue;
+        if (edges.some((e) => e.edge.id === edge.id)) continue;
         if (edges.length >= cap) {
           truncated = true;
           break;
         }
-        const neighborId = outgoing ? edge.to : edge.from;
         const from = entities.get(edge.from) ?? (await getEntity(edge.from));
         const to = entities.get(edge.to) ?? (await getEntity(edge.to));
         if (!from || !to) continue;
-        seenEdges.add(edge.id);
         entities.set(from.id, from);
         entities.set(to.id, to);
         edges.push({ edge, from, to });
-        if (!seenNodes.has(neighborId)) {
-          seenNodes.add(neighborId);
-          next.push(neighborId);
-        }
+        if (!next.includes(neighborId)) next.push(neighborId);
       }
       if (truncated) break;
     }
+    if (truncated) break;
     frontier = next;
   }
 
@@ -329,46 +295,42 @@ export async function indexBatch(input: BatchInput): Promise<BatchResult> {
   const now = new Date().toISOString();
   const entities: GraphEntity[] = [];
   let createdEntities = 0;
-  const edgesTotal = edgeIds.size;
-  let newEdges: GraphEdge[] = [];
-  await withMergeLock(async () => {
-    for (const [id, e] of batch) {
-      const existing = await localStore.getRecord<GraphEntity>(ENTITIES, id);
-      if (existing) {
-        entities.push({
-          ...existing,
-          attributes: { ...existing.attributes, ...e.attributes },
-          artifactIds: [...new Set([...existing.artifactIds, input.artifactId])],
-          updatedAt: now,
-        });
-      } else {
-        createdEntities++;
-        entities.push({
-          id,
-          workspaceId: input.workspaceId,
-          type: e.type,
-          name: e.name,
-          attributes: e.attributes ?? {},
-          artifactIds: [input.artifactId],
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
+  for (const [id, e] of batch) {
+    const existing = await localStore.getRecord<GraphEntity>(ENTITIES, id);
+    if (existing) {
+      entities.push({
+        ...existing,
+        attributes: { ...existing.attributes, ...e.attributes },
+        artifactIds: [...new Set([...existing.artifactIds, input.artifactId])],
+        updatedAt: now,
+      });
+    } else {
+      createdEntities++;
+      entities.push({
+        id,
+        workspaceId: input.workspaceId,
+        type: e.type,
+        name: e.name,
+        attributes: e.attributes ?? {},
+        artifactIds: [input.artifactId],
+        createdAt: now,
+        updatedAt: now,
+      });
     }
+  }
 
-    newEdges = [];
-    for (const [id, e] of edgeIds) {
-      if (await localStore.getRecord<GraphEdge>(EDGES, id)) continue;
-      newEdges.push({ id, workspaceId: input.workspaceId, ...e, createdAt: now });
-    }
+  const newEdges: GraphEdge[] = [];
+  for (const [id, e] of edgeIds) {
+    if (await localStore.getRecord<GraphEdge>(EDGES, id)) continue;
+    newEdges.push({ id, workspaceId: input.workspaceId, ...e, createdAt: now });
+  }
 
-    await localStore.upsertRecords(ENTITIES, entities);
-    await localStore.upsertRecords(EDGES, newEdges);
-  });
+  await localStore.upsertRecords(ENTITIES, entities);
+  await localStore.upsertRecords(EDGES, newEdges);
 
   const result: BatchResult = {
     entities: { created: createdEntities, updated: entities.length - createdEntities },
-    edges: { created: newEdges.length, existing: edgesTotal - newEdges.length },
+    edges: { created: newEdges.length, existing: edgeIds.size - newEdges.length },
   };
   eventBus.emit("graph.indexed", {
     workspaceId: input.workspaceId,

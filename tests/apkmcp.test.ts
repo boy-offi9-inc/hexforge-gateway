@@ -365,3 +365,81 @@ describe("MT Manager bearer authentication (2.26+)", () => {
     expect(resolveAuthToken(undefined)).toBe("env");
   });
 });
+
+describe("payload token stripping", () => {
+  beforeEach(() => clearToolListCache());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.HEXFORGE_MT_MCP_TOKEN;
+  });
+
+  it("deletes authToken from the payload object after consuming it", async () => {
+    const mt = fakeMt({ tools: NEW_TOOLS });
+    // The orchestrator and job engine both hold this payload object by
+    // reference, so a task dispatching this exact object simulates what the
+    // job engine persists and GET /jobs/:id returns.
+    const payload: Record<string, unknown> = { authToken: "secret-token" };
+    await apkMcpHandler({
+      id: "t1",
+      workspaceId: "ws1",
+      agent: "apkmcp",
+      operation: "list_available_apks",
+      payload,
+      status: "running",
+      createdAt: "",
+      updatedAt: "",
+    } as McpTask);
+
+    // The token was still used for the HTTP requests...
+    expect(mt.seenHeaders[0]?.["Authorization"]).toBe("Bearer secret-token");
+    // ...but the shared payload object no longer carries it, so persistence
+    // and API responses built from it expose nothing.
+    expect("authToken" in payload).toBe(false);
+    expect(JSON.stringify(payload)).not.toContain("secret-token");
+  });
+});
+
+describe("baseUrl SSRF guard", () => {
+  beforeEach(() => clearToolListCache());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("still calls the built-in default (this device's own MT Manager)", async () => {
+    const mt = fakeMt({ tools: NEW_TOOLS });
+    await run("list_available_apks");
+    expect(mt.calls.map((c) => c.name)).toEqual(["mt_apk_list_available_apks"]);
+  });
+
+  it.each([
+    "http://127.0.0.1:9999/mcp",
+    "http://localhost:9999/mcp",
+    "http://10.0.0.5/mcp",
+    "http://192.168.1.10/mcp",
+    "http://169.254.169.254/latest/meta-data",
+    "http://100.64.0.1/mcp",
+    "ftp://example.com/mcp",
+    "file:///etc/passwd",
+  ])("refuses %s before any request goes out", async (baseUrl) => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    await expect(run("list_available_apks", { baseUrl })).rejects.toThrow(/Refusing/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("tool list cache cap", () => {
+  beforeEach(() => clearToolListCache());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("evicts the oldest server past 32 cached tool lists", async () => {
+    const { rememberToolList, availableToolsCacheSize } = await import(
+      "../src/modules/mcp/agents/apkmcp.agent.js"
+    );
+
+    for (let i = 0; i < 40; i++) {
+      rememberToolList(`http://server-${i}.example.com/mcp`, new Set(["mt_apk_list"]));
+    }
+    expect(availableToolsCacheSize()).toBe(32);
+  });
+});
+

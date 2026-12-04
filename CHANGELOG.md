@@ -5,6 +5,16 @@ Knowledge Engine, the MCP agents, Auth, AI providers, Terminal chat, MCP Server
 Frontend, Plugin System) predates v1.3.27 — see `docs/ARCHITECTURE.md` for the
 full picture.
 
+## 1.18.3 — 2026-12-04
+
+- **fix(docker)**: stop the Trivy whack-a-mole at the root — the runtime
+  image no longer ships npm/corepack at all (installs happen during build;
+  the CMD is plain `node`), which removes npm's whole vendored-CVE surface
+  (cross-spawn CRITICAL, brace-expansion, picomatch, the earlier tar batch)
+  in one move, and Debian base packages are upgraded in-image (libzstd/zlib
+  bookworm point releases). Trade-off: no npm/npx inside the image for
+  debugging. No code changes.
+
 ## 1.18.2 — 2026-12-04
 
 - **fix(docker)**: the 1.18.1 image still failed Trivy — the secret detector's

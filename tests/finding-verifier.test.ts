@@ -172,21 +172,26 @@ describe("checkLocation", () => {
 // approach as finding-service.test.ts).
 describe("verifyFinding", () => {
   let dataDir: string;
+  let wsRoot: string;
   let root: string;
 
   beforeEach(async () => {
     dataDir = await mkdtemp(path.join(tmpdir(), "hexforge-verify-data-"));
-    root = await mkdtemp(path.join(tmpdir(), "hexforge-verify-out-"));
+    wsRoot = await mkdtemp(path.join(tmpdir(), "hexforge-verify-ws-"));
+    // The artifact must live inside WORKSPACES_ROOT/<workspaceId>/ - that is
+    // now the containment the verifier itself proves before reading evidence.
+    root = path.join(wsRoot, "ws1", "jadx");
     await mkdir(path.join(root, "sources", "com", "acme"), { recursive: true });
     await writeFile(path.join(root, "sources", "com", "acme", "Api.java"), "a\nb\nc\n");
     vi.resetModules();
     vi.stubEnv("DATA_DIR", dataDir);
+    vi.stubEnv("WORKSPACES_ROOT", wsRoot);
   });
 
   afterEach(async () => {
     vi.unstubAllEnvs();
     await rm(dataDir, { recursive: true, force: true });
-    await rm(root, { recursive: true, force: true });
+    await rm(wsRoot, { recursive: true, force: true });
   });
 
   async function setup() {
@@ -270,6 +275,24 @@ describe("verifyFinding", () => {
       summary: "unverified",
       items: [],
     });
+  });
+
+  it("refuses evidence whose artifact root is outside the workspace", async () => {
+    const { artifacts, verifier, finding } = await setup();
+    const rogue = await artifacts.recordArtifact({
+      workspaceId: "ws1",
+      kind: "java-sources",
+      path: path.join(wsRoot, "..", "elsewhere"), // resolves outside WORKSPACES_ROOT/ws1
+      pathType: "directory",
+      source: { taskId: "t3", agent: "jadx", operation: "decompile", capability: "java.decompile" },
+    });
+
+    const report = await verifier.verifyFinding(
+      finding([{ artifactId: rogue.id, location: "com/acme/Api.java:1" }]),
+    );
+
+    expect(report.items[0]?.status).toBe("failed");
+    expect(report.items[0]?.reason).toContain("outside its workspace");
   });
 
   it("also checks a cited entity: it exists and was observed in the cited artifact", async () => {

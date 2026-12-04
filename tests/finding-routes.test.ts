@@ -109,10 +109,16 @@ describe("finding routes", () => {
     expect(bad.statusCode).toBe(400);
   });
 
-  it("GET /findings/:findingId returns the finding or 404", async () => {
+  it("GET /findings/:findingId requires a matching workspaceId", async () => {
     const { app } = await buildApp();
-    expect((await app.inject({ method: "GET", url: "/findings/f1" })).statusCode).toBe(200);
-    expect((await app.inject({ method: "GET", url: "/findings/zzz" })).statusCode).toBe(404);
+    expect(
+      (await app.inject({ method: "GET", url: "/findings/f1?workspaceId=ws1" })).statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: "GET", url: "/findings/f1?workspaceId=ws2" })).statusCode,
+    ).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/findings/f1" })).statusCode).toBe(400);
+    expect((await app.inject({ method: "GET", url: "/findings/zzz?workspaceId=ws1" })).statusCode).toBe(404);
   });
 
   it("PATCH /findings/:findingId updates, 404s, and maps evidence errors", async () => {
@@ -144,16 +150,30 @@ describe("finding routes", () => {
     expect(empty.statusCode).toBe(400);
   });
 
-  it("GET /findings/:findingId/verification reports the check, or 404s", async () => {
+  it("GET /findings/:findingId/verification requires a matching workspaceId", async () => {
     const { app, verifier } = await buildApp();
-    const ok = await app.inject({ method: "GET", url: "/findings/f1/verification" });
+    const ok = await app.inject({
+      method: "GET",
+      url: "/findings/f1/verification?workspaceId=ws1",
+    });
 
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({ findingId: "f1", summary: "verified" });
     expect(verifier.verifyFinding).toHaveBeenCalledWith(finding);
 
-    const missing = await app.inject({ method: "GET", url: "/findings/zzz/verification" });
-    expect(missing.statusCode).toBe(404);
+    const wrong = await app.inject({
+      method: "GET",
+      url: "/findings/f1/verification?workspaceId=ws2",
+    });
+    expect(wrong.statusCode).toBe(404);
+    const noQuery = await app.inject({ method: "GET", url: "/findings/f1/verification" });
+    expect(noQuery.statusCode).toBe(400);
     expect(verifier.verifyFinding).toHaveBeenCalledTimes(1);
+
+    const missing = await app.inject({
+      method: "GET",
+      url: "/findings/zzz/verification?workspaceId=ws1",
+    });
+    expect(missing.statusCode).toBe(404);
   });
 });

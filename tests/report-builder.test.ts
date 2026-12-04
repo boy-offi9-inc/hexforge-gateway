@@ -8,22 +8,27 @@ import path from "node:path";
 // it, and a real directory for the artifact to point at - so the report is
 // built from the same pieces the Gateway uses.
 let dataDir: string;
+let wsRoot: string;
 let root: string;
 const workspace = { id: "ws1", name: "demo", targetLabel: "com.acme.app" };
 
 beforeEach(async () => {
   dataDir = await mkdtemp(path.join(tmpdir(), "hexforge-report-data-"));
-  root = await mkdtemp(path.join(tmpdir(), "hexforge-report-out-"));
+  wsRoot = await mkdtemp(path.join(tmpdir(), "hexforge-report-ws-"));
+  // The verifier proves the artifact lives inside WORKSPACES_ROOT/<ws>/, so
+  // the artifact directory is created there.
+  root = path.join(wsRoot, "ws1", "jadx");
   await mkdir(path.join(root, "sources", "com", "acme"), { recursive: true });
   await writeFile(path.join(root, "sources", "com", "acme", "Login.java"), "a\nb\nc\n");
   vi.resetModules();
   vi.stubEnv("DATA_DIR", dataDir);
+  vi.stubEnv("WORKSPACES_ROOT", wsRoot);
 });
 
 afterEach(async () => {
   vi.unstubAllEnvs();
   await rm(dataDir, { recursive: true, force: true });
-  await rm(root, { recursive: true, force: true });
+  await rm(wsRoot, { recursive: true, force: true });
 });
 
 async function setup() {

@@ -3,6 +3,8 @@ import path from "node:path";
 import { getArtifact } from "../artifacts/artifact.service.js";
 import type { Artifact } from "../artifacts/types.js";
 import { getEntity } from "../graph/graph.service.js";
+import { config } from "../core/config.js";
+import { resolveWithin, resolveWithinReal, sanitizeWorkspaceId } from "../utils/path-guard.js";
 import type {
   Evidence,
   EvidenceCheck,
@@ -193,6 +195,25 @@ export async function verifyFinding(finding: Finding): Promise<VerificationRepor
     if (!artifact || artifact.workspaceId !== finding.workspaceId) {
       items.push({ ...base, status: "failed", reason: "the cited artifact no longer exists" });
       continue;
+    }
+    // A recorded artifact's path is treated as the evidence root, so it must
+    // actually live inside its workspace (realpath-aware) before anything in
+    // it is read - a path outside WORKSPACES_ROOT/<workspaceId>/ is refused.
+    if (artifact.pathType === "directory") {
+      try {
+        const workspaceRoot = resolveWithin(
+          config.WORKSPACES_ROOT,
+          sanitizeWorkspaceId(artifact.workspaceId),
+        );
+        await resolveWithinReal(workspaceRoot, artifact.path);
+      } catch {
+        items.push({
+          ...base,
+          status: "failed",
+          reason: "the artifact root is outside its workspace",
+        });
+        continue;
+      }
     }
     const location: Check = evidence.location
       ? await checkLocation(artifact, evidence.location)

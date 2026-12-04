@@ -44,6 +44,12 @@ const listQuerySchema = z.object({
   entityId: z.string().min(1).optional(),
 });
 
+// A finding record carries its workspace id; reads outside the workspace-scoped
+// routes must prove they know it (?workspaceId=), or the record is 404ed.
+const findingQuerySchema = z.object({
+  workspaceId: z.string().min(1),
+});
+
 export async function findingRoutes(app: FastifyInstance) {
   app.post("/workspaces/:id/findings", async (req, reply) => {
     const { id } = req.params as { id: string };
@@ -79,16 +85,28 @@ export async function findingRoutes(app: FastifyInstance) {
 
   app.get("/findings/:findingId", async (req, reply) => {
     const { findingId } = req.params as { findingId: string };
+    const parsed = findingQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
     const finding = await findingService.getFinding(findingId);
-    if (!finding) return reply.code(404).send({ error: "Finding not found" });
+    if (!finding || finding.workspaceId !== parsed.data.workspaceId) {
+      return reply.code(404).send({ error: "Finding not found" });
+    }
     return finding;
   });
 
   // Read-only: checks the evidence against the cited files, changes nothing.
   app.get("/findings/:findingId/verification", async (req, reply) => {
     const { findingId } = req.params as { findingId: string };
+    const parsed = findingQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
     const finding = await findingService.getFinding(findingId);
-    if (!finding) return reply.code(404).send({ error: "Finding not found" });
+    if (!finding || finding.workspaceId !== parsed.data.workspaceId) {
+      return reply.code(404).send({ error: "Finding not found" });
+    }
     return verifier.verifyFinding(finding);
   });
 

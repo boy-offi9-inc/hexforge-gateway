@@ -7,6 +7,12 @@ const listQuerySchema = z.object({
   kind: z.string().min(1).optional(),
 });
 
+const artifactQuerySchema = z.object({
+  // A record carries its workspace id; cross-workspace reads must prove they
+  // know it (same scoping as the workspace-scoped routes, minus auth).
+  workspaceId: z.string().min(1),
+});
+
 export async function artifactRoutes(app: FastifyInstance) {
   app.get("/workspaces/:id/artifacts", async (req, reply) => {
     const { id } = req.params as { id: string };
@@ -22,8 +28,14 @@ export async function artifactRoutes(app: FastifyInstance) {
 
   app.get("/artifacts/:artifactId", async (req, reply) => {
     const { artifactId } = req.params as { artifactId: string };
+    const parsed = artifactQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
     const artifact = await artifactService.getArtifact(artifactId);
-    if (!artifact) return reply.code(404).send({ error: "Artifact not found" });
+    if (!artifact || artifact.workspaceId !== parsed.data.workspaceId) {
+      return reply.code(404).send({ error: "Artifact not found" });
+    }
     return artifact;
   });
 }

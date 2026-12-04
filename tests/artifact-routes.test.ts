@@ -53,13 +53,22 @@ describe("artifact routes", () => {
     expect(res400.statusCode).toBe(400);
   });
 
-  it("GET /artifacts/:artifactId returns the artifact or 404", async () => {
+  it("GET /artifacts/:artifactId requires a matching workspaceId", async () => {
     const { app } = await buildApp();
-    const ok = await app.inject({ method: "GET", url: "/artifacts/ar1" });
+    const ok = await app.inject({ method: "GET", url: "/artifacts/ar1?workspaceId=ws1" });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toEqual(artifact);
 
-    const missing = await app.inject({ method: "GET", url: "/artifacts/zzz" });
+    // Wrong or missing ?workspaceId= must not leak the record.
+    const wrong = await app.inject({ method: "GET", url: "/artifacts/ar1?workspaceId=ws2" });
+    expect(wrong.statusCode).toBe(404);
+    const noQuery = await app.inject({ method: "GET", url: "/artifacts/ar1" });
+    expect(noQuery.statusCode).toBe(400);
+
+    const missing = await app.inject({
+      method: "GET",
+      url: "/artifacts/zzz?workspaceId=ws1",
+    });
     expect(missing.statusCode).toBe(404);
   });
 });

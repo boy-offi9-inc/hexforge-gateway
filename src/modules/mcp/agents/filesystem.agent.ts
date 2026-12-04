@@ -5,6 +5,7 @@ import { Worker } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import type { McpTask } from "../../../core/types.js";
 import { config } from "../../../core/config.js";
+import { resolveWithin, resolveWithinReal, sanitizeWorkspaceId } from "../../../utils/path-guard.js";
 import { withSavedOutput } from "./task-output.js";
 import { DETECTORS, detect, type SecretCandidate } from "./secret-detectors.js";
 
@@ -60,16 +61,20 @@ interface SearchPayload {
   maxResults?: number;
 }
 
-function assertWithinWorkspace(filePath: string, workspaceId: string): string {
-  const workspaceRoot = path.resolve(config.WORKSPACES_ROOT, workspaceId);
-  const resolved = path.resolve(filePath);
-  if (resolved !== workspaceRoot && !resolved.startsWith(workspaceRoot + path.sep)) {
+async function assertWithinWorkspace(filePath: string, workspaceId: string): Promise<string> {
+  const workspaceRoot = resolveWithin(config.WORKSPACES_ROOT, sanitizeWorkspaceId(workspaceId));
+  try {
+    // Realpath-aware: a symlink inside the workspace pointing outside it must
+    // not become a write/delete target, so containment is proven on the real
+    // location, not the lexical one.
+    return await resolveWithinReal(workspaceRoot, filePath);
+  } catch (err) {
     throw new Error(
       `Refusing to write/delete outside this workspace's directory (${workspaceRoot}). ` +
-        `Got: ${resolved}. Reads/lists/search aren't restricted this way - only destructive operations are.`,
+        `Got: ${path.resolve(filePath)}. Reads/lists/search aren't restricted this way - only destructive operations are.` +
+        (err instanceof Error ? ` (${err.message})` : ""),
     );
   }
-  return resolved;
 }
 
 async function listHandler(task: McpTask): Promise<unknown> {
@@ -151,7 +156,7 @@ async function writeHandler(task: McpTask): Promise<unknown> {
   if (payload.content === undefined)
     throw new Error('write requires "content" in the task payload');
 
-  const filePath = assertWithinWorkspace(payload.filePath, task.workspaceId);
+  const filePath = await assertWithinWorkspace(payload.filePath, task.workspaceId);
   await mkdir(path.dirname(filePath), { recursive: true });
 
   const encoding = payload.encoding ?? "utf8";
@@ -168,7 +173,7 @@ async function deleteHandler(task: McpTask): Promise<unknown> {
   const payload = task.payload as unknown as DeletePayload;
   if (!payload.filePath) throw new Error('delete requires "filePath" in the task payload');
 
-  const filePath = assertWithinWorkspace(payload.filePath, task.workspaceId);
+  const filePath = await assertWithinWorkspace(payload.filePath, task.workspaceId);
   if (!existsSync(filePath)) return { filePath, deleted: false, reason: "did not exist" };
 
   await rm(filePath, { recursive: true, force: true });

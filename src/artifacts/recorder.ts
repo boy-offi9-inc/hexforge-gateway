@@ -3,6 +3,8 @@ import type { EventMap } from "../events/types.js";
 import { capabilityRegistry, type CapabilityRegistry } from "../capabilities/registry.js";
 import { resolveToolVersions } from "../capabilities/tool-versions.js";
 import type { McpTask } from "../core/types.js";
+import { config } from "../core/config.js";
+import { resolveWithin, resolveWithinReal, sanitizeWorkspaceId } from "../utils/path-guard.js";
 import * as artifactService from "./artifact.service.js";
 import type { ArtifactInput } from "./types.js";
 
@@ -54,6 +56,37 @@ export function extractArtifacts(
 }
 
 /**
+ * Agent-reported paths are untrusted: before recording one, prove it lives
+ * inside WORKSPACES_ROOT/<workspaceId>/ (realpath-aware, so a symlink out of
+ * the workspace doesn't launder an outside location into a trusted root).
+ * Rejected paths are dropped with a logged warning instead of recorded -
+ * the verifier treats a recorded artifact's path as its evidence root.
+ */
+async function rejectOutsideWorkspace(
+  taskId: string,
+  inputs: ArtifactInput[],
+): Promise<ArtifactInput[]> {
+  const kept: ArtifactInput[] = [];
+  for (const input of inputs) {
+    try {
+      const workspaceRoot = resolveWithin(
+        config.WORKSPACES_ROOT,
+        sanitizeWorkspaceId(input.workspaceId),
+      );
+      await resolveWithinReal(workspaceRoot, input.path);
+      kept.push(input);
+    } catch (err) {
+      console.warn(
+        `[artifact-recorder] task ${taskId} reported ${input.pathType} artifact at ` +
+          `${input.path}, outside its workspace ${input.workspaceId}; refusing to record it:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+  return kept;
+}
+
+/**
  * Subscribes to finished tasks and records their artifacts. Like the
  * knowledge indexer it is never called directly: registered once at startup
  * (see core/server.ts) so the agents stay unaware of it. A failure here is
@@ -65,7 +98,7 @@ export function register() {
 
 async function onTaskCompleted({ task }: EventMap["mcp.task.completed"]) {
   try {
-    const inputs = extractArtifacts(task);
+    const inputs = await rejectOutsideWorkspace(task.id, extractArtifacts(task));
     if (inputs.length === 0) return;
 
     // Which versions of the backend tools were installed when this was produced.

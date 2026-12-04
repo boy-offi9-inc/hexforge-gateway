@@ -1,4 +1,5 @@
 import path from "node:path";
+import { realpath } from "node:fs/promises";
 
 /**
  * Shared path containment guard, used by every writer that turns an
@@ -29,4 +30,48 @@ export function resolveWithin(root: string, ...segments: string[]): string {
     throw new Error(`Refusing path outside ${base}: ${JSON.stringify(resolved)}`);
   }
   return resolved;
+}
+
+function isInsideDir(base: string, target: string): boolean {
+  const rel = path.relative(base, target);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/**
+ * Realpaths the deepest ancestor of `p` that exists, returning that realpath
+ * plus the not-yet-existing remainder joined back on lexically.
+ */
+async function deepestExistingReal(p: string): Promise<{ real: string; remainder: string }> {
+  let current = path.resolve(p);
+  let remainder = "";
+  for (;;) {
+    try {
+      return { real: await realpath(current), remainder };
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return { real: current, remainder };
+      remainder = path.join(path.basename(current), remainder);
+      current = parent;
+    }
+  }
+}
+
+/**
+ * Realpath-aware containment check, for operations that follow symlinks
+ * (mkdir/writeFile/rm). Resolves the final target's realpath - or, for a
+ * target that does not exist yet, the realpath of its deepest existing
+ * ancestor plus the lexical remainder - and proves it is inside `root`.
+ * Returns the lexical path the caller asked for: the write/delete happens
+ * exactly where requested, but only after containment was proven on the
+ * real location. Throws if the target escapes `root` through a symlink.
+ */
+export async function resolveWithinReal(root: string, target: string): Promise<string> {
+  const base = path.resolve(root);
+  const baseReal = (await deepestExistingReal(base)).real;
+  const resolved = await deepestExistingReal(path.resolve(target));
+  const finalPath = path.resolve(resolved.real, resolved.remainder);
+  if (!isInsideDir(baseReal, finalPath)) {
+    throw new Error(`Refusing path outside ${base}: ${JSON.stringify(path.resolve(target))}`);
+  }
+  return path.resolve(target);
 }

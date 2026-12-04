@@ -17,6 +17,19 @@ function persist(job: Job) {
 }
 
 /**
+ * How many jobs stay in the in-memory Map (retaining payloads/results).
+ * Configurable via JOB_RETENTION_LIMIT; persisted storage keeps everything,
+ * so eviction only bounds memory - a GET of an evicted old job just
+ * returns 404 the way any unknown id would. Queued/running jobs are never
+ * evicted, so an in-flight job is always retrievable.
+ */
+const DEFAULT_JOB_RETENTION_LIMIT = 200;
+function jobRetentionLimit(): number {
+  const parsed = Number.parseInt(process.env.JOB_RETENTION_LIMIT ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_JOB_RETENTION_LIMIT;
+}
+
+/**
  * JobEngine wraps a single MCP task dispatch with retry logic. Per the
  * Workspace -> Workflow -> Jobs -> Tasks -> MCP Agents flow, a Job is
  * the retryable unit; the Workflow Engine
@@ -46,7 +59,13 @@ class JobEngine {
    */
   async hydrate(): Promise<void> {
     const jobs = await jobService.listAllJobs();
-    for (const job of jobs) {
+    // Same retention window as runtime: only the N most recent jobs (by
+    // createdAt) are loaded into memory at boot, so a large persisted
+    // history can't balloon startup memory. Older jobs remain in storage.
+    const limit = jobRetentionLimit();
+    const sorted = [...jobs].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const loaded = sorted.slice(-limit);
+    for (const job of loaded) {
       if (job.status === "running" || job.status === "queued") {
         const corrected: Job = {
           ...job,
@@ -60,6 +79,7 @@ class JobEngine {
         this.jobs.set(job.id, job);
       }
     }
+    this.evictOldJobs();
   }
 
   /**
@@ -104,6 +124,7 @@ class JobEngine {
       updatedAt: now,
     };
     this.jobs.set(job.id, job);
+    this.evictOldJobs();
     persist(job);
     eventBus.emit("job.created", { job });
     eventBus.emit("job.updated", { job });
@@ -115,6 +136,29 @@ class JobEngine {
     return job;
   }
 
+  /**
+   * Keeps the Map bounded: while over the retention limit, drops the oldest
+   * job that has already reached a terminal state (oldest by insertion
+   * order, which matches createdAt since submit() appends and hydrate()
+   * loads oldest-first). Terminal jobs are done, so eviction only means a
+   * later GET by id misses - a queued or running job is never dropped, and
+   * the full history stays in persisted storage.
+   */
+  private evictOldJobs() {
+    const limit = jobRetentionLimit();
+    while (this.jobs.size > limit) {
+      let evicted = false;
+      for (const [id, job] of this.jobs) {
+        if (job.status === "completed" || job.status === "failed") {
+          this.jobs.delete(id);
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) break;
+    }
+  }
+
   private update(id: string, patch: Partial<Job>): Job | undefined {
     const existing = this.jobs.get(id);
     if (!existing) return undefined;
@@ -124,6 +168,7 @@ class JobEngine {
       updatedAt: new Date().toISOString(),
     };
     this.jobs.set(id, updated);
+    this.evictOldJobs();
     persist(updated);
 
     eventBus.emit("job.updated", { job: updated });

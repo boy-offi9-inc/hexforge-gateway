@@ -34,7 +34,9 @@ vi.mock("../src/modules/jobs/job.service.js", () => ({
 // the mock too - this isn't two disconnected orchestrator instances.
 import { orchestrator } from "../src/modules/mcp/orchestrator.js";
 import { jobEngine } from "../src/modules/jobs/job-engine.js";
+import { listAllJobs } from "../src/modules/jobs/job.service.js";
 import { eventBus } from "../src/events/event-bus.js";
+import type { Job } from "../src/core/types.js";
 
 const dispatch = orchestrator.dispatch as ReturnType<typeof vi.fn>;
 const getTask = orchestrator.getTask as ReturnType<typeof vi.fn>;
@@ -191,5 +193,112 @@ describe("JobEngine", () => {
     const finished = jobEngine.getJob(job.id)!;
     expect(finished.status).toBe("failed");
     expect(finished.result).toBeUndefined();
+  });
+});
+
+describe("JobEngine retention", () => {
+  const submitJob = (agent = "jadx", operation = "decompile") =>
+    jobEngine.submit({ workspaceId: "ws1", agent, operation, maxAttempts: 1 });
+
+  /** Submit one job whose backing task completes immediately (via getTask). */
+  async function submitImmediateJob(i: number): Promise<string> {
+    const task = makeTask({ id: `t-ret-${i}` });
+    dispatch.mockResolvedValue(task);
+    getTask.mockImplementationOnce((id: string) =>
+      id === task.id ? { ...task, status: "completed", result: { n: i } } : undefined,
+    );
+    const job = submitJob();
+    await vi.waitFor(() => expect(jobEngine.getJob(job.id)?.status).toBe("completed"));
+    return job.id;
+  }
+
+  it("evicts the oldest completed jobs once the retention limit is exceeded, keeping recent ones retrievable", async () => {
+    process.env.JOB_RETENTION_LIMIT = "5";
+    try {
+      const ids: string[] = [];
+      for (let i = 0; i < 10; i++) ids.push(await submitImmediateJob(i));
+
+      // Oldest five are gone; the five most recent are still there with results.
+      for (let i = 0; i < 5; i++) {
+        expect(jobEngine.getJob(ids[i])).toBeUndefined();
+      }
+      for (let i = 5; i < 10; i++) {
+        const job = jobEngine.getJob(ids[i]);
+        expect(job?.status).toBe("completed");
+        expect(job?.result).toEqual({ n: i });
+      }
+    } finally {
+      delete process.env.JOB_RETENTION_LIMIT;
+    }
+  });
+
+  it("never evicts a still-running job, even when terminal jobs overflow the limit", async () => {
+    process.env.JOB_RETENTION_LIMIT = "3";
+    try {
+      // A dispatch that never resolves leaves its job "running" for good.
+      let releaseRunningJob: () => void = () => undefined;
+      const runningTask = makeTask({ id: "t-ret-running" });
+      dispatch.mockImplementationOnce(
+        () =>
+          new Promise<typeof runningTask>((resolve) => {
+            releaseRunningJob = () => resolve(runningTask);
+          }),
+      );
+      const runningJob = submitJob();
+      await vi.waitFor(() => expect(jobEngine.getJob(runningJob.id)?.status).toBe("running"));
+
+      const ids: string[] = [];
+      for (let i = 0; i < 8; i++) ids.push(await submitImmediateJob(i));
+
+      // The running job survived every eviction round; recent terminal ones too.
+      expect(jobEngine.getJob(runningJob.id)?.status).toBe("running");
+      // One of the 3 slots is held by the running job, so only the two most
+      // recent terminal jobs survive.
+      for (let i = 6; i < 8; i++) expect(jobEngine.getJob(ids[i])?.status).toBe("completed");
+      // Bound still applies to terminal jobs: the oldest completed ones are gone.
+      for (let i = 0; i < 6; i++) expect(jobEngine.getJob(ids[i])).toBeUndefined();
+
+      // Let it finish so it's terminal (and evictable) for later tests.
+      releaseRunningJob();
+      await vi.waitFor(() => expect(jobEngine.getJob(runningJob.id)?.currentTaskId).toBe("t-ret-running"));
+      eventBus.emit("mcp.task.updated", { task: { ...runningTask, status: "completed" } });
+      await vi.waitFor(() => expect(jobEngine.getJob(runningJob.id)?.status).toBe("completed"));
+    } finally {
+      delete process.env.JOB_RETENTION_LIMIT;
+    }
+  });
+
+  it("hydrate() loads only the N most recent persisted jobs", async () => {
+    process.env.JOB_RETENTION_LIMIT = "3";
+    try {
+      const now = new Date().toISOString();
+      const persisted = Array.from({ length: 8 }, (_, i) => ({
+        ...makeTask({ id: `t-hydrate-${i}` }),
+        id: `job-hydrate-${i}`,
+        agent: "jadx",
+        operation: "decompile",
+        payload: {},
+        status: "completed",
+        attempts: 1,
+        maxAttempts: 1,
+        createdAt: new Date(Date.parse(now) + i * 1000).toISOString(),
+        updatedAt: now,
+        result: { n: i },
+      })) as unknown as Job[];
+      (listAllJobs as ReturnType<typeof vi.fn>).mockResolvedValueOnce(persisted);
+
+      await jobEngine.hydrate();
+
+      // Earlier tests leave only terminal jobs in the map, so they evict
+      // first and exactly the three most recent persisted jobs survive.
+      for (let i = 0; i < 5; i++) {
+        expect(jobEngine.getJob(`job-hydrate-${i}`)).toBeUndefined();
+      }
+      for (let i = 5; i < 8; i++) {
+        expect(jobEngine.getJob(`job-hydrate-${i}`)?.result).toEqual({ n: i });
+      }
+    } finally {
+      delete process.env.JOB_RETENTION_LIMIT;
+    }
   });
 });

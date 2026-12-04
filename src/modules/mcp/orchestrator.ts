@@ -30,6 +30,18 @@ import { resilienceHandler } from "./agents/resilience.agent.js";
  */
 export type AgentHandler = (task: McpTask) => Promise<unknown>;
 
+/**
+ * How many finished tasks stay in memory (retaining their full results).
+ * Configurable via MCP_TASK_RETENTION_LIMIT; a sensible default otherwise.
+ * Queued/running tasks are never evicted, so an in-flight task's GET always
+ * works; only old terminal tasks are dropped.
+ */
+const DEFAULT_TASK_RETENTION_LIMIT = 200;
+function taskRetentionLimit(): number {
+  const parsed = Number.parseInt(process.env.MCP_TASK_RETENTION_LIMIT ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_TASK_RETENTION_LIMIT;
+}
+
 class McpOrchestrator {
   private tasks = new Map<string, McpTask>();
   private handlers = new Map<McpAgentKind, AgentHandler>();
@@ -69,6 +81,7 @@ class McpOrchestrator {
       updatedAt: now,
     };
     this.tasks.set(task.id, task);
+    this.evictOldTasks();
     eventBus.emit("mcp.task.created", { task });
     eventBus.emit("mcp.task.updated", { task });
 
@@ -101,6 +114,31 @@ class McpOrchestrator {
     }
   }
 
+  /**
+   * Keeps the Map bounded: while over the retention limit, drops the oldest
+   * task that has already reached a terminal state (oldest by insertion
+   * order, which matches createdAt since dispatch() appends). Terminal tasks
+   * are done - their result has already been consumed/published via events -
+   * so dropping them only means a later GET by id returns undefined, never
+   * that a live task is disturbed. If nothing is terminal yet (a burst of
+   * concurrent running tasks with a tiny limit), we keep them all rather
+   * than evict something still in flight.
+   */
+  private evictOldTasks() {
+    const limit = taskRetentionLimit();
+    while (this.tasks.size > limit) {
+      let evicted = false;
+      for (const [id, task] of this.tasks) {
+        if (task.status === "completed" || task.status === "failed") {
+          this.tasks.delete(id);
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) break;
+    }
+  }
+
   private updateTask(id: string, patch: Partial<McpTask>) {
     const existing = this.tasks.get(id);
     if (!existing) return;
@@ -110,6 +148,7 @@ class McpOrchestrator {
       updatedAt: new Date().toISOString(),
     };
     this.tasks.set(id, updated);
+    this.evictOldTasks();
 
     eventBus.emit("mcp.task.updated", { task: updated });
     if (updated.status === "completed") eventBus.emit("mcp.task.completed", { task: updated });

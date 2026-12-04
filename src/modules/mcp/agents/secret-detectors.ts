@@ -87,7 +87,10 @@ export const DETECTORS: Detector[] = [
     pattern: /gh[pousr]_[A-Za-z0-9]{36,255}/g,
     base: "high",
     keywords: ["github", "token", "gh"],
-    placeholders: ["ghp_000000000000000000000000000000000000"],
+    // Keep the placeholder free of a real-looking `ghp_…` shape — Trivy's
+    // secret scanner flags anything resembling a GitHub PAT inside the
+    // Docker image, and a 36-char literal once failed the image build.
+    placeholders: ["github personal-access token"],
   },
   {
     name: "GitHub App Token",

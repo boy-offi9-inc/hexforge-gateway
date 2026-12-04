@@ -5,6 +5,13 @@ Knowledge Engine, the MCP agents, Auth, AI providers, Terminal chat, MCP Server
 Frontend, Plugin System) predates v1.3.27 — see `docs/ARCHITECTURE.md` for the
 full picture.
 
+## 1.18.2 — 2026-12-04
+
+- **fix(docker)**: the 1.18.1 image still failed Trivy — the secret detector's
+  own placeholder sample (`ghp_` + 36 chars) is shaped exactly like a real
+  GitHub PAT and Trivy's scanner flagged it. The placeholder is now free-form
+  text; the patched bundled tar fix carries over. No functional changes.
+
 ## 1.18.1 — 2026-12-04
 
 - **fix(docker)**: the ghcr image failed its Trivy gate — node's bundled npm

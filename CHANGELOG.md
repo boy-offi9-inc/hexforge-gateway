@@ -5,6 +5,43 @@ Knowledge Engine, the MCP agents, Auth, AI providers, Terminal chat, MCP Server
 Frontend, Plugin System) predates v1.3.27 — see `docs/ARCHITECTURE.md` for the
 full picture.
 
+## 1.18.0 — 2026-12-04
+
+### Security
+
+- **Exec timeouts everywhere**: adb, jadx and apktool (decode + build) now
+  bound every child process (10–15 min); the apkmcp JSON-mode request gets
+  the same 30 s abort deadline the SSE path already had — a quiet server can
+  no longer hold a job open forever.
+- **Bounded task/job retention**: the orchestrator and job engine keep only
+  the N most recent terminal entries (`MCP_TASK_RETENTION_LIMIT` /
+  `JOB_RETENTION_LIMIT`, default 200); boot-time hydration respects the same
+  window. A loop of cheap jobs can no longer grow RSS without bound.
+- **Token redaction on job reads**: `payload.authToken` (MT bearer token) is
+  stripped from every job API response (submit 202, list, get, resume); the
+  engine keeps it internally so the handler and resume still work.
+- **SSRF guard for apkmcp `baseUrl`**: new `url-guard.ts` — http/https only,
+  refuses loopback/private/link-local/CGNAT (incl. Tailscale 100.64/10) and
+  IPv4-mapped IPv6, checks every DNS answer. Exempt hosts: the built-in
+  loopback default and `URL_GUARD_ALLOWED_HOSTS` (documented in
+  `docs/MT_TOOLS.md` for phone-over-Tailscale setups).
+- **Symlink-safe filesystem writes/deletes**: containment is now
+  realpath-aware (`resolveWithinReal`), so a symlinked directory inside a
+  workspace can't steer a write outside it.
+- **Verifier roots anchored to the workspace**: agent-reported artifact
+  output paths outside `WORKSPACES_ROOT/<workspaceId>/` are dropped with a
+  warning instead of becoming trusted evidence roots.
+- **Workspace-scoped artifact/finding reads**: `GET /artifacts/:id` and
+  finding routes require a matching `?workspaceId=` — no more
+  cross-workspace path leakage by id.
+
+### Performance
+
+- **Graph traversal rewritten**: one adjacency pass + Set-based dedupe
+  instead of a full-collection scan per frontier node (O(nodes × edges) →
+  O(edges) per traversal); graph merges are serialized to close a
+  read-merge-write lost-update window between concurrent indexers.
+
 ## 1.17.0 — 2026-12-02
 - feat(mcp): the `apkmcp` agent now authenticates against MT Manager 2.26+'s
   optional Bearer token auth — `HEXFORGE_MT_MCP_TOKEN` env or a per-task

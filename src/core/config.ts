@@ -29,6 +29,15 @@ const envSchema = z.object({
   // can have their own (and you can revoke one without rotating all of them).
   API_KEYS: z.string().optional(),
 
+  // Hostnames the apkmcp SSRF guard may reach even though they resolve to
+  // private/loopback/CGNAT addresses - MT Manager on a phone lives exactly
+  // there (LAN 192.168.x or Tailscale 100.x). Comma-separated, e.g.
+  // HEXFORGE_URL_GUARD_ALLOWED_HOSTS is NOT used - the key is
+  // URL_GUARD_ALLOWED_HOSTS="100.94.205.121,myphone.local".
+  // Empty by default: the guard blocks private ranges unless a host is
+  // explicitly named here.
+  URL_GUARD_ALLOWED_HOSTS: z.string().optional(),
+
   SUPABASE_URL: z.string().url().optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
 
@@ -179,6 +188,14 @@ export const apiKeys = new Set(
 // treat that as still-open (with a startup warning, see index.ts) rather
 // than silently bricking every route.
 export const isAuthEffectivelyEnabled = config.AUTH_ENABLED && apiKeys.size > 0;
+
+// Hostnames exempt from the apkmcp SSRF guard's private-address refusal
+// (see core/config.ts URL_GUARD_ALLOWED_HOSTS). MT Manager on a phone is
+// the intended use: its address is LAN or Tailscale-private by nature.
+export const urlGuardAllowedHosts = (config.URL_GUARD_ALLOWED_HOSTS ?? "")
+  .split(",")
+  .map((h) => h.trim())
+  .filter(Boolean);
 
 export const isSupabaseConfigured = !!config.SUPABASE_URL && !!config.SUPABASE_SERVICE_ROLE_KEY;
 

@@ -1,5 +1,6 @@
 import { readSSE } from "@boy-offi9-inc/reqkit";
 import type { McpTask } from "../../../core/types.js";
+import { urlGuardAllowedHosts } from "../../../core/config.js";
 import { assertPublicHttpUrl } from "../../../utils/url-guard.js";
 
 /**
@@ -448,13 +449,18 @@ export async function apkMcpHandler(task: McpTask): Promise<unknown> {
   // SSRF guard (MEDIUM fix): payload.baseUrl is caller-controlled and every
   // request below now carries an Authorization header, so it must not be
   // allowed to point at loopback/private/link-local/CGNAT addresses. The
-  // only deliberately-local exemption is the built-in DEFAULT_BASE_URL,
-  // which targets this device's own MT Manager; caller-supplied URLs get
-  // no exemption. (Env/config-based allowlist wiring into config.ts comes
-  // later - the guard takes it as an option parameter for now.)
+  // built-in DEFAULT_BASE_URL (this device's own MT Manager) and hosts named
+  // in URL_GUARD_ALLOWED_HOSTS are the only exemptions - see core/config.ts.
   const rawBaseUrl = payload.baseUrl ?? DEFAULT_BASE_URL;
   const baseUrl = await assertPublicHttpUrl(rawBaseUrl, {
-    allowedHosts: rawBaseUrl === DEFAULT_BASE_URL ? ["127.0.0.1", "localhost"] : [],
+    // The built-in default targets this device's own MT Manager (loopback),
+    // and URL_GUARD_ALLOWED_HOSTS lets an operator name real phone hosts -
+    // MT Manager's address is LAN/Tailscale-private by nature (see
+    // docs/MT_TOOLS.md). Everything else stays blocked.
+    allowedHosts: [
+      ...(rawBaseUrl === DEFAULT_BASE_URL ? ["127.0.0.1", "localhost"] : []),
+      ...urlGuardAllowedHosts,
+    ],
   });
 
   let sessionId: string | undefined;

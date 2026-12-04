@@ -34,6 +34,13 @@ MCP service → Settings → Auth, then give the gateway a token either way:
 - per task: `"authToken": "<token>"` in the task payload, or
 - globally: the `HEXFORGE_MT_MCP_TOKEN` environment variable (payload wins).
 
+**Connecting to a phone over the network (LAN or Tailscale):** MT Manager's
+address is private by nature, and the gateway's SSRF guard blocks
+loopback/private/CGNAT targets for caller-supplied `baseUrl` values. Name
+your phone in `URL_GUARD_ALLOWED_HOSTS` (comma-separated hostnames or IPs,
+e.g. `URL_GUARD_ALLOWED_HOSTS=100.94.205.121`) to allow exactly that host;
+everything else stays blocked.
+
 Every request the agent sends — `initialize`, `tools/list`, `tools/call` —
 carries `Authorization: Bearer <token>` when a token is configured, and none
 when it isn't, so instances with auth disabled keep working unchanged.

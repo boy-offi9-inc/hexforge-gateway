@@ -12,6 +12,19 @@ const submitJobSchema = z.object({
 });
 
 export async function jobRoutes(app: FastifyInstance) {
+  // The payload can carry secrets (the apkmcp agent's MT bearer token lives
+  // in payload.authToken). The job engine keeps the full payload in memory
+  // and in persisted storage - the running handler needs it (and resume
+  // replays it) - but no API response should echo it back. Strip at every
+  // read path here, the single choke point for job serialization.
+  const redact = <T extends { payload?: Record<string, unknown> }>(job: T): T => {
+    if (job.payload && "authToken" in job.payload) {
+      const { authToken: _stripped, ...rest } = job.payload;
+      return { ...job, payload: rest };
+    }
+    return job;
+  };
+
   app.post("/workspaces/:id/jobs", async (req, reply) => {
     const { id } = req.params as { id: string };
     const workspace = await workspaceService.getWorkspace(id);
@@ -30,12 +43,12 @@ export async function jobRoutes(app: FastifyInstance) {
       maxAttempts: parsed.data.maxAttempts,
     });
 
-    return reply.code(202).send(job);
+    return reply.code(202).send(redact(job));
   });
 
   app.get("/workspaces/:id/jobs", async (req) => {
     const { id } = req.params as { id: string };
-    return jobEngine.listJobsForWorkspace(id);
+    return jobEngine.listJobsForWorkspace(id).map(redact);
   });
 
   app.post("/jobs/:jobId/resume", async (req, reply) => {
@@ -46,13 +59,13 @@ export async function jobRoutes(app: FastifyInstance) {
         ? reply.code(404).send({ error: "Job not found" })
         : reply.code(409).send({ error: "Only a failed job can be resumed" });
     }
-    return reply.code(202).send(outcome.job);
+    return reply.code(202).send(redact(outcome.job));
   });
 
   app.get("/jobs/:jobId", async (req, reply) => {
     const { jobId } = req.params as { jobId: string };
     const job = jobEngine.getJob(jobId);
     if (!job) return reply.code(404).send({ error: "Job not found" });
-    return job;
+    return redact(job);
   });
 }

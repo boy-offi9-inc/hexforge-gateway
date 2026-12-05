@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: "Blunt, technical, verdict-first. This is a security-hardened gateway for AI agents — treat capability scoping as the top review priority."
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  path_filters:
+    - "!dist/**"
+    - "!node_modules/**"
+    - "!**/*.lock"
+    - "!assets/**"
+    - "!data/**"
+  path_instructions:
+    - path: "src/**/*.ts"
+      instructions: >-
+        Security invariants: exec timeouts on every spawned process, retention
+        caps on stored data, MT token redaction in logs, SSRF url-guard
+        (URL_GUARD_ALLOWED_HOSTS) on every outbound fetch, symlink realpath
+        resolution before file ops. AI agents are the callers — scope
+        capabilities narrowly and never widen a default. Flag anything that
+        lets an agent reach beyond its grant.
+    - path: "test/**"
+      instructions: >-
+        The suite is large (900+ tests) and runs offline. A security fix
+        without a test proving the guard blocks the attack is incomplete.
+chat:
+  auto_reply: true

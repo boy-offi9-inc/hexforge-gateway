@@ -78,8 +78,8 @@ async function rejectOutsideWorkspace(
     } catch (err) {
       console.warn(
         `[artifact-recorder] task ${taskId} reported ${input.pathType} artifact at ` +
-          `${input.path}, outside its workspace ${input.workspaceId}; refusing to record it:`,
-        err instanceof Error ? err.message : err,
+          `${input.path}, outside its workspace ${input.workspaceId}; refusing to record it`,
+        err instanceof Error ? err.name : err,
       );
     }
   }
@@ -108,8 +108,8 @@ async function onTaskCompleted({ task }: EventMap["mcp.task.completed"]) {
     }
   } catch (err) {
     console.warn(
-      `[artifact-recorder] could not record artifacts for task ${task.id}:`,
-      err instanceof Error ? err.message : err,
+      `[artifact-recorder] could not record artifacts for task ${task.id}`,
+      err instanceof Error ? err.name : err,
     );
   }
 }

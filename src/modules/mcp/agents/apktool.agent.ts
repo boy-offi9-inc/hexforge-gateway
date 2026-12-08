@@ -1,18 +1,15 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { copyFileSync, existsSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { validateProject } from "./android-validate.js";
 import { bundleKind, extractBundle } from "./split-bundle.js";
 import type { McpTask } from "../../../core/types.js";
 import { config } from "../../../core/config.js";
 import { friendlyExecError } from "./shared/exec-error.js";
+import { execFileTree } from "./shared/exec-tree.js";
 import { applyTextPatch, MAX_PATCH_FILE_BYTES } from "./apk-patch.js";
 import { withSavedOutput } from "./task-output.js";
-
-const execFileAsync = promisify(execFile);
 
 const ALLOWED_EXTENSIONS = [".apk", ".jar", ".zip"];
 
@@ -146,17 +143,34 @@ async function decodeHandler(task: McpTask): Promise<unknown> {
       "bundles",
       path.basename(apkPath, path.extname(apkPath)),
     );
-    const { files } = await extractBundle(apkPath, bundleDir);
-    const base = path.join(bundleDir, "base.apk");
-    if (!existsSync(base)) {
-      throw new Error(
-        `"${path.basename(apkPath)}" extracted to ${files.length} file(s) but has no base.apk - not an installable Android bundle`,
-      );
+    let bundle: { dir: string; kind: string; files: number } | undefined;
+    try {
+      const { files } = await extractBundle(apkPath, bundleDir);
+      const base = path.join(bundleDir, "base.apk");
+      if (!existsSync(base)) {
+        throw new Error(
+          `"${path.basename(apkPath)}" extracted to ${files.length} file(s) but has no base.apk - not an installable Android bundle`,
+        );
+      }
+      bundle = { dir: bundleDir, kind, files: files.length };
+    } catch (err) {
+      // Hundreds of MB can land in here; a failed extraction or a missing
+      // base.apk must not leave it behind.
+      await rm(bundleDir, { recursive: true, force: true });
+      throw err;
     }
-    apkPath = base;
-    bundle = { dir: bundleDir, kind, files: files.length };
+    apkPath = path.join(bundleDir, "base.apk");
+    return decodeApk(task, payload, apkPath, bundle);
   }
+  return decodeApk(task, payload, apkPath);
+}
 
+async function decodeApk(
+  task: McpTask,
+  payload: DecodePayload,
+  apkPath: string,
+  bundle?: { dir: string; kind: string; files: number },
+): Promise<unknown> {
   const outputDir = path.resolve(config.WORKSPACES_ROOT, task.workspaceId, "apktool", "decode");
   await mkdir(path.dirname(outputDir), { recursive: true });
 
@@ -165,7 +179,7 @@ async function decodeHandler(task: McpTask): Promise<unknown> {
   if (payload.noRes) args.push("-r");
 
   try {
-    const { stdout, stderr } = await execFileAsync("apktool", args, {
+    const { stdout, stderr } = await execFileTree("apktool", args, {
       maxBuffer: 1024 * 1024 * 20,
       timeout: 10 * 60 * 1000, // bounded: a hung decode must not block a task forever
     });
@@ -251,7 +265,7 @@ async function buildHandler(task: McpTask): Promise<unknown> {
   const outputPath = path.join(buildDir, outputName);
 
   try {
-    const { stdout, stderr } = await execFileAsync("apktool", ["b", inputDir, "-o", outputPath], {
+    const { stdout, stderr } = await execFileTree("apktool", ["b", inputDir, "-o", outputPath], {
       maxBuffer: 1024 * 1024 * 20,
       timeout: 15 * 60 * 1000, // builds are slower than decodes; still bounded
     });

@@ -37,6 +37,7 @@ const MANIFEST = `<?xml version="1.0" encoding="utf-8"?>
         <receiver android:name=".BootReceiver" android:exported="true"/>
         <provider android:name=".ContentProvider" android:exported="false"/>
         <activity android:name="com.other.sdk.PayActivity"/>
+        <activity-alias android:name=".AliasActivity" android:targetActivity=".MainActivity"/>
     </application>
 </manifest>`;
 
@@ -117,6 +118,31 @@ describe("parseManifestGraph", () => {
     expect(
       edges.filter((e) => e.relation === "accesses" && e.from.name === "com.acme.app.DeepActivity"),
     ).toHaveLength(0);
+  });
+
+  it("does not misparse activity-alias as an activity", () => {
+    const { entities } = parseManifestGraph(MANIFEST);
+    expect(entities.find((e) => e.name === "com.acme.app.AliasActivity")).toBeUndefined();
+  });
+
+  it("does not let an activity-alias swallow the next component's intent filters", () => {
+    // The alias sits between MainActivity and DeepActivity: before the
+    // (?!-) fix the next-component scan skipped over it, so
+    // MainActivity's scope ran until DeepActivity instead of stopping at
+    // the alias.
+    const { entities, edges } = parseManifestGraph(MANIFEST);
+    expect(entities.find((e) => e.name === "com.acme.app.AliasActivity")).toBeUndefined();
+    expect(
+      edges.filter(
+        (e) => e.relation === "accesses" && e.from.name === "com.acme.app.DeepActivity",
+      ),
+    ).toHaveLength(0);
+    // MainActivity's own intent filters are still collected.
+    expect(edges).toContainEqual({
+      from: { type: "class", name: "com.acme.app.MainActivity" },
+      to: { type: "resource", name: "intent:android.intent.action.MAIN" },
+      relation: "accesses",
+    });
   });
 
   it("is safe when there is no package attribute", () => {

@@ -39,15 +39,30 @@ beforeEach(async () => {
   vi.resetModules();
   vi.stubEnv("WORKSPACES_ROOT", path.join(root, "workspaces"));
   vi.doMock("node:child_process", () => ({
-    execFile: vi.fn((file: string, args: string[], _o: unknown, cb: (...a: unknown[]) => void) => {
+    // The agent shells out through execFileTree (spawn-based, process-group
+    // kill on timeout), so the fake stands in for spawn: emit close after
+    // doing the file work the real apktool would.
+    spawn: vi.fn((file: string, args: string[], _o: unknown) => {
       calls.push({ file, args });
-      // the real apktool writes the output APK; the fake does too so the
-      // traceability fields (sha256) can be computed
-      const outIdx = args.indexOf("-o");
-      if (outIdx !== -1) {
-        writeFileSync(args[outIdx + 1], "fake-apk-bytes");
-      }
-      cb(null, { stdout: "Built apk", stderr: "" });
+      const listeners: Record<string, ((...a: unknown[]) => void)[]> = {};
+      const child = {
+        pid: 4242,
+        stdout: { on: () => undefined },
+        stderr: { on: () => undefined },
+        on: (ev: string, cb: (...a: unknown[]) => void) => {
+          (listeners[ev] ??= []).push(cb);
+          return child;
+        },
+        kill: vi.fn(),
+      };
+      queueMicrotask(() => {
+        const outIdx = args.indexOf("-o");
+        if (outIdx !== -1) {
+          writeFileSync(args[outIdx + 1], "fake-apk-bytes");
+        }
+        listeners.close?.forEach((cb) => cb(0, null));
+      });
+      return child;
     }),
   }));
   handler = (await import("../src/modules/mcp/agents/apktool.agent.js")).apktoolHandler;

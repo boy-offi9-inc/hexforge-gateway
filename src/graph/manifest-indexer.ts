@@ -66,7 +66,9 @@ export function parseManifestGraph(
 
   const seenComponents = new Set<string>();
   for (const tag of COMPONENT_TAGS) {
-    const re = new RegExp(`<${tag}\\b[^>]*>`, "g");
+    // (?!-) keeps activity-alias from matching the activity pattern: the
+    // dash after "activity" is a word-boundary position.
+    const re = new RegExp(`<${tag}\\b(?!-)[^>]*>`, "g");
     let m: RegExpExecArray | null;
     while ((m = re.exec(manifest)) !== null) {
       const element = m[0];
@@ -100,7 +102,7 @@ export function parseManifestGraph(
       // The manifest nests them one level deep, so scan forward from this
       // component's start to the next component tag and collect the
       // android:name values inside any <intent-filter> in between.
-      const nextTag = new RegExp(`<(${COMPONENT_TAGS.join("|")})\\b`, "g");
+      const nextTag = new RegExp(`<(${COMPONENT_TAGS.join("|")})\\b(?!-)`, "g");
       nextTag.lastIndex = re.lastIndex;
       const end = nextTag.exec(manifest)?.index ?? manifest.length;
       const scope = manifest.slice(m.index, end);

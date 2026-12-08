@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as sessions from "./frida-sessions.js";
 import * as moduleStore from "../../frida-modules/module-store.js";
@@ -9,6 +9,7 @@ import type { McpTask } from "../../../core/types.js";
 import { config } from "../../../core/config.js";
 import { withSavedOutput } from "./task-output.js";
 import { friendlyExecError, type ExecFailure } from "./shared/exec-error.js";
+import { execFileTree } from "./shared/exec-tree.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -248,50 +249,56 @@ async function traceHandler(task: McpTask): Promise<unknown> {
   }
   args.push("-l", scriptPath, "-q");
 
+  let outcome: { stdout: string; stderr: string; timedOut: boolean };
   try {
-    const { stdout, stderr } = await execFileAsync("frida", args, {
-      timeout: timeoutSeconds * 1000,
-      killSignal: "SIGTERM",
-      maxBuffer: 1024 * 1024 * 10,
-    });
-    if (moduleName) {
-      await moduleStore
-        .recordTestRun(moduleName, { taskId: task.id, target: payload.target })
-        .catch(
-          () => {}, // provenance is best-effort; the trace result matters more
+    try {
+      const { stdout, stderr } = await execFileTree("frida", args, {
+        timeout: timeoutSeconds * 1000,
+        killSignal: "SIGTERM",
+        maxBuffer: 1024 * 1024 * 10,
+      });
+      outcome = { stdout, stderr, timedOut: false };
+    } catch (err) {
+      const failure = err as ExecFailure;
+      if (!(failure?.killed && failure?.signal === "SIGTERM")) {
+        throw friendlyExecError(
+          "frida",
+          'Install frida-tools first: "pip install frida-tools" (needs Python). A frida-server matching that version also needs to be running on the target device - see this agent\'s docs.',
+          err,
         );
-    }
-    return withSavedOutput(task, "frida/traces", {
-      target: payload.target,
-      mode,
-      scriptPath,
-      module: moduleName,
-      timedOut: false,
-      stdout,
-      stderr,
-    });
-  } catch (err) {
-    const failure = err as ExecFailure;
-    if (failure?.killed && failure?.signal === "SIGTERM") {
+      }
       // Ran out of time, not a real failure - this is the expected way a
       // "trace" call ends, since the script has no way to signal "I'm
       // done" back to this agent. Whatever it emitted before the kill is
       // still real and useful.
-      return withSavedOutput(task, "frida/traces", {
-        target: payload.target,
-        mode,
-        scriptPath,
-        timedOut: true,
+      outcome = {
         stdout: (failure.stdout ?? "").toString(),
         stderr: (failure.stderr ?? "").toString(),
-      });
+        timedOut: true,
+      };
     }
-    throw friendlyExecError(
-      "frida",
-      'Install frida-tools first: "pip install frida-tools" (needs Python). A frida-server matching that version also needs to be running on the target device - see this agent\'s docs.',
-      err,
-    );
+  } finally {
+    // The trace script is a per-call temp file; whatever the run's outcome,
+    // it has no value once the exec settled.
+    await unlink(scriptPath).catch(() => {});
   }
+
+  if (!outcome.timedOut && moduleName) {
+    await moduleStore
+      .recordTestRun(moduleName, { taskId: task.id, target: payload.target })
+      .catch(
+        () => {}, // provenance is best-effort; the trace result matters more
+      );
+  }
+  return withSavedOutput(task, "frida/traces", {
+    target: payload.target,
+    mode,
+    scriptPath,
+    module: moduleName,
+    timedOut: outcome.timedOut,
+    stdout: outcome.stdout,
+    stderr: outcome.stderr,
+  });
 }
 
 // ---- Module store: trace scripts as versioned, reusable assets ----

@@ -36,29 +36,73 @@ async function loadAgent(
   name: "adb" | "jadx" | "apktool",
   impl: (file: string, args: string[]) => ExecResult,
 ) {
+  // The agents shell out through execFileTree (spawn-based, process-group
+  // kill on timeout), so the fake stands in for spawn: the third argument
+  // is the exec options object the assertions below check for `timeout`.
   const execMock = vi.fn(
-    (file: string, args: string[], _opts: unknown, cb: (...a: unknown[]) => void) => {
-      try {
-        const r = impl(file, args) ?? {};
-        cb(null, { stdout: r.stdout ?? "", stderr: r.stderr ?? "" });
-      } catch (err) {
-        cb(err);
+    (file: string, args: string[], opts: unknown, cb?: (...a: unknown[]) => void) => {
+      // Serves both shapes: callback-style execFile (adb/jadx) and the
+      // spawn-style child execFileTree needs.
+      const child = (() => {
+        const listeners: Record<string, ((...a: unknown[]) => void)[]> = {};
+        const c = {
+          pid: 4242,
+          stdout: { on: () => undefined },
+          stderr: { on: () => undefined },
+          on: (ev: string, fn: (...a: unknown[]) => void) => {
+            (listeners[ev] ??= []).push(fn);
+            return c;
+          },
+          kill: vi.fn(),
+        };
+        return c;
+      })();
+      const emit = (ev: string, ...a: unknown[]) => queueMicrotask(() => {
+        const listeners: Record<string, ((...a: unknown[]) => void)[]> = (child as never as { __l: Record<string, ((...a: unknown[]) => void)[]> }).__l;
+        listeners[ev]?.forEach((fn) => fn(...a));
+      });
+      (child as never as { __l: Record<string, ((...a: unknown[]) => void)[]> }).__l = {};
+      const on = (ev: string, fn: (...a: unknown[]) => void) => {
+        ((child as never as { __l: Record<string, ((...a: unknown[]) => void)[]> }).__l)[ev] ??= [];
+        ((child as never as { __l: Record<string, ((...a: unknown[]) => void)[]> }).__l)[ev].push(fn);
+        return child;
+      };
+      (child as { on: typeof on }).on = on;
+      if (cb) {
+        try {
+          const r = impl(file, args) ?? {};
+          queueMicrotask(() => cb(null, { stdout: r.stdout ?? "", stderr: r.stderr ?? "" }));
+        } catch (err) {
+          queueMicrotask(() => cb(err));
+        }
+      } else {
+        try {
+          impl(file, args);
+          emit("close", 0, null);
+        } catch (err) {
+          emit("error", err);
+        }
       }
+      return child;
     },
   );
   vi.resetModules();
   vi.stubEnv("DATA_DIR", path.join(root, "data"));
   vi.stubEnv("WORKSPACES_ROOT", path.join(root, "workspaces"));
-  vi.doMock("node:child_process", () => ({ execFile: execMock }));
+  vi.doMock("node:child_process", () => ({
+    spawn: execMock,
+    // adb/jadx still shell out through plain execFile (out of scope here);
+    // the same fake serves the callback shape.
+    execFile: execMock,
+  }));
   const mod =
     name === "adb"
       ? await import("../src/modules/mcp/agents/adb.agent.js")
       : name === "jadx"
         ? await import("../src/modules/mcp/agents/jadx.agent.js")
         : await import("../src/modules/mcp/agents/apktool.agent.js");
-  const handler = (mod[`${name}Handler`] ?? mod.apktoolHandler) as (
-    task: McpTask,
-  ) => Promise<unknown>;
+  const handler = ((mod as Record<string, unknown>)[`${name}Handler`] ??
+    (mod as Record<string, unknown>).apktoolHandler) as (task: McpTask) => Promise<unknown>;
   return { handler, execMock };
 }
 

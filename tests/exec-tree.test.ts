@@ -69,20 +69,23 @@ describe("execFileTree", () => {
     // rejection.
     const scriptFile = path.join(root, "holder.cjs");
     const pidFile = path.join(root, "pids");
-    const pidArg = JSON.stringify(pidFile);
     await writeFile(
       scriptFile,
       [
         "const fs = require('node:fs');",
         "const { spawn } = require('node:child_process');",
-        `fs.writeFileSync(${pidArg}, String(process.pid));`,
-        `const c = spawn(process.execPath, ['-e', 'setTimeout(() => fs.appendFileSync(${pidArg}, String.fromCharCode(10) + String(process.pid)), 50)'], { detached: true, stdio: 'ignore' });`,
+        // No string-built code: the pid file path is passed as argv[2], so
+        // nothing is interpolated into the generated script (CodeQL
+        // js/bad-code-sanitization).
+        "const pidFile = process.argv[2];",
+        "fs.writeFileSync(pidFile, String(process.pid));",
+        "const c = spawn(process.execPath, ['-e', 'setTimeout(() => fs.appendFileSync(process.argv[1], String.fromCharCode(10) + String(process.pid)), 50)', pidFile], { detached: true, stdio: 'ignore' });",
         "c.unref();",
         "setTimeout(() => {}, 60000);",
       ].join("\n"),
     );
 
-    const run = execFileTree("node", [scriptFile], { timeout: 1500 }).then(
+    const run = execFileTree("node", [scriptFile, pidFile], { timeout: 1500 }).then(
       () => "resolved" as const,
       () => "rejected" as const,
     );

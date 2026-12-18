@@ -71,9 +71,13 @@ export class RecordingProxy {
     });
   }
 
-  /** Close the listener and flush the recorded capture. Idempotent-safe: a
-   * second stop() after the first resolves throws, the session is gone. */
+  private stopped = false;
+
+  /** Close the listener and flush the recorded capture. A second stop()
+   * throws instead of resolving twice - one capture, one flush. */
   stop(): Promise<RecordingProxyResult> {
+    if (this.stopped) return Promise.reject(new Error("Recording proxy already stopped"));
+    this.stopped = true;
     return new Promise((resolve, reject) => {
       // linger: in-flight upstream responses get a moment to land so a
       // client's final request is not dropped from the capture

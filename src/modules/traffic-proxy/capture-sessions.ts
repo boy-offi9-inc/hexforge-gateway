@@ -102,11 +102,24 @@ export class CaptureSessionImpl {
 
   /** Stop the proxy, write the capture, register the artifact. An empty
    * capture closes cleanly but records nothing - an empty artifact would
-   * just be noise in the graph. */
+   * just be noise in the graph. The session leaves the registry only after
+   * the flush succeeded: a failed stop must keep the capture reachable for
+   * a retry, not swallow it. Concurrent stops are serialized by the
+   * stopping flag - one flush, one artifact. */
+  private stopping = false;
+
   async stop(source?: string): Promise<{ artifactId?: string; path?: string; events: number; truncated: boolean }> {
     if (!sessions.has(this.id)) throw new CaptureSessionError("Capture session not found");
+    if (this.stopping) throw new CaptureSessionError("Capture session already stopping");
+    this.stopping = true;
+    let result: RecordingProxyResult;
+    try {
+      result = await this.proxy.stop();
+    } catch (err) {
+      this.stopping = false;
+      throw err;
+    }
     sessions.delete(this.id);
-    const result: RecordingProxyResult = await this.proxy.stop();
     if (result.events === 0) return { events: 0, truncated: false };
 
     const file = resolveWithin(

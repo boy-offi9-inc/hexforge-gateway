@@ -158,6 +158,34 @@ describe("capture sessions (service)", () => {
     expect(sessions.listSessions("capws")).toHaveLength(0);
   });
 
+  it("concurrent stops flush exactly one artifact (stop-race regression)", async () => {
+    const up = await upstream();
+    const s = await sessions.CaptureSessionImpl.start("capws");
+    await proxyGet(s.port, up.port, "/x");
+    up.server.close();
+
+    const impl = sessions.CaptureSessionImpl.get("capws", s.id)!;
+    const [first, second] = await Promise.allSettled([impl.stop(), impl.stop()]);
+    expect(first.status).toBe("fulfilled");
+    expect(second.status).toBe("rejected"); // already stopping
+    const ok = (first as PromiseFulfilledResult<{ artifactId?: string }>).value;
+    expect(ok.artifactId).toBeDefined();
+
+    // and the double-stop after full completion is a not-found, not a re-flush
+    await expect(impl.stop()).rejects.toThrow(/not found/);
+  });
+
+  it("a proxy.stop() failure keeps the session alive for a retry", async () => {
+    const s = await sessions.CaptureSessionImpl.start("capws");
+    const impl = sessions.CaptureSessionImpl.get("capws", s.id)!;
+    // break the underlying proxy's stop to simulate a flush failure
+    (impl as unknown as { proxy: { stop: () => Promise<never> } }).proxy.stop = () =>
+      Promise.reject(new Error("boom"));
+    await expect(impl.stop()).rejects.toThrow("boom");
+    // still registered, still retryable
+    expect(sessions.CaptureSessionImpl.get("capws", s.id)).toBeDefined();
+  });
+
   it("refuses a non-loopback bind while auth is off, and bad ports", async () => {
     await expect(
       sessions.CaptureSessionImpl.start("capws", { host: "0.0.0.0" }),

@@ -86,9 +86,7 @@ cp -r skills/hexforge-apk-triage ~/.claude/skills/
 
 HexForge also speaks MCP as a server
 ([`docs/MCP_SERVER.md`](docs/MCP_SERVER.md)), so its agents register as
-native tools in any MCP client — and the repo ships a
-[`smithery.yaml`](smithery.yaml) for one-click install on
-[Smithery](https://smithery.ai).
+native tools in any MCP client.
 
 ## How it fits together
 

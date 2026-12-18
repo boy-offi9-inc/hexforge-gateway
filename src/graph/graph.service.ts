@@ -381,38 +381,77 @@ export async function indexBatch(input: BatchInput): Promise<BatchResult> {
 export interface GraphDiffSummary {
   added: number;
   removed: number;
+  modified: number;
   unchanged: number;
-  byType: Record<string, { added: number; removed: number }>;
+  byType: Record<string, { added: number; removed: number; modified: number }>;
 }
 
 export interface GraphDiffResult {
   added: GraphEntity[];
   removed: GraphEntity[];
+  /** Entities matched by normalized signature (methods) whose raw names
+   * differ between the workspaces - a spelling/param-type change, the
+   * "modified" signal. */
+  modified?: Array<{ from: GraphEntity; to: GraphEntity }>;
   summary: GraphDiffSummary;
 }
 
 /** Entities are matched across workspaces by (type, name) - entity ids hash
- * the workspace id, so the same class in two workspaces never shares an id. */
+ * the workspace id, so the same class in two workspaces never shares an id.
+ * Method names carry signature spellings that jadx renders differently
+ * between versions (`check(String)` vs `check(java.lang.String)`), so
+ * methods match on a normalized signature: param types reduced to their
+ * last dotted segment, whitespace dropped. Different param counts stay
+ * distinct - that's an overload change, a real diff signal. */
 function entityKey(e: GraphEntity): string {
-  return `${e.type}:${e.name}`;
+  return `${e.type}:${e.type === "method" ? normalizeSignature(e.name) : e.name}`;
+}
+
+export function normalizeSignature(name: string): string {
+  const open = name.indexOf("(");
+  if (open === -1) return name;
+  const close = name.indexOf(")", open);
+  const head = name.slice(0, open).replace(/\s+/g, "");
+  const params = name
+    .slice(open + 1, close === -1 ? name.length : close)
+    .split(",")
+    .filter((p) => p.trim() !== "")
+    .map((p) => {
+      const t = p.trim().replace(/\s+/g, "");
+      const dot = t.lastIndexOf(".");
+      return dot === -1 ? t : t.slice(dot + 1);
+    });
+  const tail = close === -1 ? "" : name.slice(close + 1);
+  return `${head}(${params.join(",")})${tail}`;
 }
 
 function summarise(
   added: GraphEntity[],
   removed: GraphEntity[],
+  modified: Array<{ from: GraphEntity; to: GraphEntity }>,
   unchangedCount: number,
 ): GraphDiffSummary {
-  const byType: Record<string, { added: number; removed: number }> = {};
+  const byType: Record<string, { added: number; removed: number; modified: number }> = {};
   for (const [key, list] of [
     ["added", added],
     ["removed", removed],
   ] as const) {
     for (const e of list) {
-      const slot = (byType[e.type] ??= { added: 0, removed: 0 });
+      const slot = (byType[e.type] ??= { added: 0, removed: 0, modified: 0 });
       slot[key] += 1;
     }
   }
-  return { added: added.length, removed: removed.length, unchanged: unchangedCount, byType };
+  for (const m of modified) {
+    const slot = (byType[m.to.type] ??= { added: 0, removed: 0, modified: 0 });
+    slot.modified += 1;
+  }
+  return {
+    added: added.length,
+    removed: removed.length,
+    modified: modified.length,
+    unchanged: unchangedCount,
+    byType,
+  };
 }
 
 /**
@@ -439,10 +478,20 @@ export async function diffGraph(
 
   const added: GraphEntity[] = [];
   const removed: GraphEntity[] = [];
+  const modified: Array<{ from: GraphEntity; to: GraphEntity }> = [];
   let unchanged = 0;
+  // Keys are normalized for methods, so a signature-spelling change maps
+  // both sides to one key: it becomes a modified pair, not add+remove.
   for (const [key, e] of toKeys) {
-    if (fromKeys.has(key)) unchanged += 1;
-    else added.push(e);
+    const match = fromKeys.get(key);
+    if (!match) {
+      added.push(e);
+    } else if (e.type === "method" && match.name !== e.name) {
+      modified.push({ from: match, to: e });
+      unchanged += 1;
+    } else {
+      unchanged += 1;
+    }
   }
   for (const [key, e] of fromKeys) {
     if (!toKeys.has(key)) removed.push(e);
@@ -451,11 +500,13 @@ export async function diffGraph(
     a.type === b.type ? a.name.localeCompare(b.name) : a.type.localeCompare(b.type);
   added.sort(byName);
   removed.sort(byName);
+  modified.sort((a, b) => byName(a.from, b.from));
   const truncated = added.length > cap || removed.length > cap;
   return {
     added: added.slice(0, cap),
     removed: removed.slice(0, cap),
-    summary: summarise(added, removed, unchanged),
+    modified: modified.slice(0, cap),
+    summary: summarise(added, removed, modified, unchanged),
     ...(truncated ? { truncated: true } : {}),
   };
 }

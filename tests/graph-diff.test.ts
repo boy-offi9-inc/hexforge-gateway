@@ -8,14 +8,12 @@ import type * as graphModule from "../src/graph/graph.service.js";
 // a fresh module graph per test - same harness as graph-service.test.ts.
 let dataDir: string;
 let graph: typeof graphModule;
-let artifacts: typeof import("../src/artifacts/artifact.service.js");
 
 beforeEach(async () => {
   dataDir = await mkdtemp(path.join(tmpdir(), "hexforge-graph-diff-"));
   vi.resetModules();
   vi.stubEnv("DATA_DIR", dataDir);
   graph = await import("../src/graph/graph.service.js");
-  artifacts = await import("../src/artifacts/artifact.service.js");
 });
 
 afterEach(async () => {
@@ -23,10 +21,24 @@ afterEach(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
+describe("normalizeSignature", () => {
+  it("reduces param types to their last segment and drops whitespace", () => {
+    const n = graph.normalizeSignature;
+    expect(n("com.acme.Keep.check(java.lang.String)")).toBe("com.acme.Keep.check(String)");
+    expect(n("com.acme.Keep.check(String)")).toBe("com.acme.Keep.check(String)");
+    expect(n("com.acme.K.run ( android.content.Context , int[] )")).toBe(
+      "com.acme.K.run(Context,int[])",
+    );
+    // no parens: passthrough; empty params stay empty
+    expect(n("com.acme.Plain")).toBe("com.acme.Plain");
+    expect(n("com.acme.K.run()")).toBe("com.acme.K.run()");
+    // generic bracket belongs to the type's last segment, not stripped blindly
+    expect(n("com.acme.K.f(java.util.List<String>)")).toBe("com.acme.K.f(List<String>)");
+  });
+});
+
 describe("diffGraph", () => {
   it("classifies added / removed / unchanged entities by (type, name)", async () => {
-    await artifacts.recordArtifact({ workspaceId: "ws-from", kind: "java-sources", path: "/f", pathType: "directory" });
-    await artifacts.recordArtifact({ workspaceId: "ws-to", kind: "java-sources", path: "/t", pathType: "directory" });
     await graph.upsertEntity({ workspaceId: "ws-from", type: "class", name: "com.acme.Keep" });
     await graph.upsertEntity({ workspaceId: "ws-from", type: "class", name: "com.acme.Dropped" });
     await graph.upsertEntity({ workspaceId: "ws-from", type: "method", name: "com.acme.Keep.run()" });
@@ -44,14 +56,45 @@ describe("diffGraph", () => {
     expect(diff.summary).toEqual({
       added: 2,
       removed: 1,
+      modified: 0,
       unchanged: 2,
       byType: {
-        class: { added: 1, removed: 1 },
-        url: { added: 1, removed: 0 },
+        class: { added: 1, removed: 1, modified: 0 },
+        url: { added: 1, removed: 0, modified: 0 },
       },
     });
     // Sorted by type then name
     expect(diff.added.map((e) => e.type)).toEqual(["class", "url"]);
+  });
+
+  it("reports a signature-spelling change as modified, not add+remove", async () => {
+    await graph.upsertEntity({
+      workspaceId: "sig-from",
+      type: "method",
+      name: "com.acme.Keep.check(java.lang.String)",
+    });
+    await graph.upsertEntity({
+      workspaceId: "sig-to",
+      type: "method",
+      name: "com.acme.Keep.check(String)",
+    });
+    const diff = await graph.diffGraph("sig-from", "sig-to");
+    expect(diff.added).toHaveLength(0);
+    expect(diff.removed).toHaveLength(0);
+    expect(diff.summary.modified).toBe(1);
+    expect(diff.summary.unchanged).toBe(1);
+    expect(diff.modified?.[0].from.name).toBe("com.acme.Keep.check(java.lang.String)");
+    expect(diff.modified?.[0].to.name).toBe("com.acme.Keep.check(String)");
+    expect(diff.summary.byType.method).toEqual({ added: 0, removed: 0, modified: 1 });
+  });
+
+  it("different param counts stay distinct - an overload change is add+remove", async () => {
+    await graph.upsertEntity({ workspaceId: "ov-from", type: "method", name: "com.acme.K.f(String)" });
+    await graph.upsertEntity({ workspaceId: "ov-to", type: "method", name: "com.acme.K.f(String,int)" });
+    const diff = await graph.diffGraph("ov-from", "ov-to");
+    expect(diff.added).toHaveLength(1);
+    expect(diff.removed).toHaveLength(1);
+    expect(diff.summary.modified).toBe(0);
   });
 
   it("caps arrays and flags truncation while keeping the summary exact", async () => {

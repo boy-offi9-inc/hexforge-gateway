@@ -242,6 +242,7 @@ export function parseMethodAndCallGraph({
 }: CallsIndexInput): CallsIndexResult {
   const methodEntities: CallsIndexResult["entities"] = [];
   const edges: BatchEdge[] = [];
+  const declaredEdges: BatchEdge[] = [];
   let truncated = false;
 
   // class simple name -> fully qualified name, for receiver resolution
@@ -272,6 +273,15 @@ export function parseMethodAndCallGraph({
         name: signature,
         attributes: declared.isNative ? { native: true } : {},
       });
+      // structural edge: the class declares this method. Both ends are in
+      // this batch (the class entity comes from the same .java file), so
+      // indexBatch's validation holds. Kept separate from `edges` so the
+      // structural contains never eat into the call-edge budget.
+      declaredEdges.push({
+        from: selfRef,
+        to: { type: "method", name: signature },
+        relation: "contains",
+      });
     }
     if (truncated) break;
 
@@ -299,5 +309,5 @@ export function parseMethodAndCallGraph({
     }
     if (truncated) break;
   }
-  return { entities: methodEntities, edges, truncated };
+  return { entities: methodEntities, edges: [...declaredEdges, ...edges], truncated };
 }

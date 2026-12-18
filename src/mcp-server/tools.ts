@@ -1015,7 +1015,7 @@ export const META_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: "diff_graph",
     description:
-      'Diff the knowledge graphs of two workspaces - the shape behind APK version diffing: decompile version A of an app into one workspace, version B into another, and this reports which entities appeared, disappeared, and how many carried over unchanged. Entities match by type and name (a method "com.acme.Api.check(String)" in both workspaces is unchanged; one only in the "to" workspace is added). Returns { added: [...], removed: [...], summary: { added, removed, unchanged, byType } }; added/removed are full entities sorted by type then name and capped (default 200, truncated=true means cut). The workspace arguments are names or ids and must differ. Only reads.',
+      'Diff the knowledge graphs of two workspaces - the shape behind APK version diffing: decompile version A of an app into one workspace, version B into another, and this reports which entities appeared, disappeared, which methods changed signature, and how many carried over unchanged. Entities match by type and name; methods match on a normalized signature (param types reduced to their last segment), so a jadx spelling change like check(String) vs check(java.lang.String) surfaces as modified, not remove+add - while a different param count stays an overload change (remove+add). Returns { added: [...], removed: [...], modified?: [{ from, to }], summary: { added, removed, modified, unchanged, byType } }; lists are full entities sorted by type then name and capped (default 200, truncated=true means cut). The workspace arguments are names or ids and must differ. Only reads.',
     annotations: {
       title: "Diff two knowledge graphs",
       readOnlyHint: true,

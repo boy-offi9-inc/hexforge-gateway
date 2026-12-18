@@ -5,6 +5,21 @@ Knowledge Engine, the MCP agents, Auth, AI providers, Terminal chat, MCP Server
 Frontend, Plugin System) predates v1.3.27 — see `docs/ARCHITECTURE.md` for the
 full picture.
 
+## 1.21.0 — 2026-12-18
+
+- **feat(graph)**: diff v2 — signature-normalized matching and the
+  class→method edge gap. `diff_graph` now matches methods on a normalized
+  signature (param types reduced to their last segment, whitespace
+  dropped): a jadx spelling change like `check(String)` vs
+  `check(java.lang.String)` surfaces as `modified: [{ from, to }]` instead
+  of remove+add, while a different param count stays an overload change.
+  Summary grows a `modified` count; `byType` grows a `modified` column.
+  The jadx indexer now emits `contains` edges from every class to its
+  declared methods (structural, outside the call-edge budget), so
+  `query_graph` on a class finally answers "which methods does it
+  contain". Live E2E on crackme01 vs patched: modified pair + string add;
+  class query lists all 5 methods. 936 tests green (+3).
+
 ## 1.20.0 — 2026-12-18
 
 - **feat(traffic)**: the capture producer (4A remainder) — the gateway can

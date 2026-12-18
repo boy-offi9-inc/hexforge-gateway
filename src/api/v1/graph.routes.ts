@@ -107,6 +107,30 @@ export async function graphRoutes(app: FastifyInstance) {
     return result;
   });
 
+  const diffQuerySchema = z.object({
+    from: z.string().min(1),
+    to: z.string().min(1),
+    maxEntities: z.coerce.number().int().min(1).max(1000).optional(),
+  });
+
+  // Knowledge-graph diff between two workspaces - the shape behind APK
+  // version diffing: decompile version A into one workspace, version B into
+  // another. Both `from` and `to` arrive as a name or an id.
+  app.get("/graph/diff", async (req, reply) => {
+    const parsed = diffQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const resolve = async (ref: string) =>
+      (await workspaceService.getWorkspaceByName(ref)) ??
+      (await workspaceService.getWorkspace(ref));
+    const from = await resolve(parsed.data.from);
+    const to = await resolve(parsed.data.to);
+    if (!from) return reply.code(404).send({ error: `Workspace not found: ${parsed.data.from}` });
+    if (!to) return reply.code(404).send({ error: `Workspace not found: ${parsed.data.to}` });
+    return graphService.diffGraph(from.id, to.id, { maxEntities: parsed.data.maxEntities });
+  });
+
   app.post("/workspaces/:id/graph/edges", async (req, reply) => {
     const { id } = req.params as { id: string };
     const workspace = await workspaceService.getWorkspace(id);

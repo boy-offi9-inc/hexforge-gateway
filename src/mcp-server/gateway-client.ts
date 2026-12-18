@@ -160,6 +160,20 @@ export async function queryGraph(
   );
 }
 
+/** Knowledge-graph diff between two workspaces (name or id each). */
+export async function diffGraph(
+  from: string,
+  to: string,
+  maxEntities?: number,
+): Promise<unknown> {
+  const params: Record<string, string | undefined> = {
+    from,
+    to,
+    maxEntities: maxEntities === undefined ? undefined : String(maxEntities),
+  };
+  return request<unknown>("GET", `/graph/diff${queryString(params)}`);
+}
+
 export async function listFindings(
   workspaceId: string,
   filter: { status?: string; entityId?: string } = {},

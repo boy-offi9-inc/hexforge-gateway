@@ -377,3 +377,85 @@ export async function indexBatch(input: BatchInput): Promise<BatchResult> {
   });
   return result;
 }
+
+export interface GraphDiffSummary {
+  added: number;
+  removed: number;
+  unchanged: number;
+  byType: Record<string, { added: number; removed: number }>;
+}
+
+export interface GraphDiffResult {
+  added: GraphEntity[];
+  removed: GraphEntity[];
+  summary: GraphDiffSummary;
+}
+
+/** Entities are matched across workspaces by (type, name) - entity ids hash
+ * the workspace id, so the same class in two workspaces never shares an id. */
+function entityKey(e: GraphEntity): string {
+  return `${e.type}:${e.name}`;
+}
+
+function summarise(
+  added: GraphEntity[],
+  removed: GraphEntity[],
+  unchangedCount: number,
+): GraphDiffSummary {
+  const byType: Record<string, { added: number; removed: number }> = {};
+  for (const [key, list] of [
+    ["added", added],
+    ["removed", removed],
+  ] as const) {
+    for (const e of list) {
+      const slot = (byType[e.type] ??= { added: 0, removed: 0 });
+      slot[key] += 1;
+    }
+  }
+  return { added: added.length, removed: removed.length, unchanged: unchangedCount, byType };
+}
+
+/**
+ * Diff the knowledge graphs of two workspaces - the shape behind APK version
+ * diffing: decompile version A into one workspace, version B into another,
+ * and this reports which entities (classes, methods, strings, urls, ...)
+ * appeared, disappeared, and how many carried over unchanged. Entities match
+ * by (type, name); ids are workspace-scoped. Both added and removed are
+ * sorted by type then name, and the arrays are capped with `truncated` when
+ * either side exceeds maxEntities - the summary always covers the full sets.
+ */
+export async function diffGraph(
+  fromWorkspaceId: string,
+  toWorkspaceId: string,
+  { maxEntities = 200 }: { maxEntities?: number } = {},
+): Promise<GraphDiffResult> {
+  const cap = Math.min(1000, Math.max(1, Math.floor(maxEntities)));
+  const [fromEntities, toEntities] = await Promise.all([
+    listEntities(fromWorkspaceId),
+    listEntities(toWorkspaceId),
+  ]);
+  const fromKeys = new Map(fromEntities.map((e) => [entityKey(e), e]));
+  const toKeys = new Map(toEntities.map((e) => [entityKey(e), e]));
+
+  const added: GraphEntity[] = [];
+  const removed: GraphEntity[] = [];
+  let unchanged = 0;
+  for (const [key, e] of toKeys) {
+    if (fromKeys.has(key)) unchanged += 1;
+    else added.push(e);
+  }
+  for (const [key, e] of fromKeys) {
+    if (!toKeys.has(key)) removed.push(e);
+  }
+  const byName = (a: GraphEntity, b: GraphEntity) =>
+    a.type === b.type ? a.name.localeCompare(b.name) : a.type.localeCompare(b.type);
+  added.sort(byName);
+  removed.sort(byName);
+  const truncated = added.length > cap || removed.length > cap;
+  return {
+    added: added.slice(0, cap),
+    removed: removed.slice(0, cap),
+    summary: summarise(added, removed, unchanged),
+    ...(truncated ? { truncated: true } : {}),
+  };
+}

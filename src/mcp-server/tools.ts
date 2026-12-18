@@ -954,6 +954,36 @@ export const META_TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    name: "diff_graph",
+    description:
+      'Diff the knowledge graphs of two workspaces - the shape behind APK version diffing: decompile version A of an app into one workspace, version B into another, and this reports which entities appeared, disappeared, and how many carried over unchanged. Entities match by type and name (a method "com.acme.Api.check(String)" in both workspaces is unchanged; one only in the "to" workspace is added). Returns { added: [...], removed: [...], summary: { added, removed, unchanged, byType } }; added/removed are full entities sorted by type then name and capped (default 200, truncated=true means cut). The workspace arguments are names or ids and must differ. Only reads.',
+    annotations: {
+      title: "Diff two knowledge graphs",
+      readOnlyHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: {
+          type: "string",
+          description: 'The baseline workspace (name or id) - the "before" version.',
+        },
+        to: {
+          type: "string",
+          description: 'The compared workspace (name or id) - the "after" version.',
+        },
+        maxEntities: {
+          type: "number",
+          minimum: 1,
+          maximum: 1000,
+          description: "Cap on the added/removed arrays (default 200); truncated=true means cut.",
+        },
+      },
+      required: ["from", "to"],
+    },
+  },
+  {
     name: "list_findings",
     description:
       "List a workspace's findings - claims about the target with their status, confidence and evidence - newest first. Returns an array of { id, claim, status, confidence?, reasoning?, evidence: [{ artifactId, entityId?, location?, note? }], source, createdAt, updatedAt }. Check it before create_finding so you don't record the same claim twice. Only reads, apart from creating the workspace if it doesn't exist.",

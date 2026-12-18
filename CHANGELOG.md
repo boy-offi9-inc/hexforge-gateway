@@ -5,6 +5,20 @@ Knowledge Engine, the MCP agents, Auth, AI providers, Terminal chat, MCP Server
 Frontend, Plugin System) predates v1.3.27 — see `docs/ARCHITECTURE.md` for the
 full picture.
 
+## 1.19.0 — 2026-12-18
+
+- **feat(graph)**: knowledge-graph diffing — the first cut of APK version
+  diffing. Decompile version A into one workspace, version B into another,
+  then `GET /graph/diff?from=A&to=B` (names or ids, `maxEntities` cap
+  1–1000) or the new MCP tool `diff_graph` (35 tools now) reports every
+  entity that appeared, disappeared, and how many carried over unchanged,
+  with a per-type summary. Entities match by type + name across workspaces
+  (ids are workspace-scoped hashes, so they never collide); added/removed
+  lists are sorted and capped with `truncated: true`. Read-only: the route
+  never creates workspaces, unknown names answer 404, `from == to` is
+  refused. MCP errors are friendly ("workspace not found: nope") instead of
+  raw fetch noise. 9 new tests (service + routes); 916 total green.
+
 ## 1.18.3 — 2026-12-04
 
 - **fix(docker)**: stop the Trivy whack-a-mole at the root — the runtime

@@ -39,6 +39,7 @@ async function buildApp(opts: { workspaceExists?: boolean } = {}) {
     addEdge: vi.fn().mockResolvedValue({ edge, created: true }),
     listEdges: vi.fn().mockResolvedValue([edge]),
     traverseGraph: vi.fn().mockResolvedValue({ root: entity, edges: [{ edge, from: entity, to: entity }], entities: [entity], truncated: false }),
+    diffGraph: vi.fn().mockResolvedValue({ added: [entity], removed: [], summary: { added: 1, removed: 0, unchanged: 0, byType: {} } }),
   };
   const workspaces = {
     getWorkspace: vi
@@ -58,6 +59,21 @@ async function buildApp(opts: { workspaceExists?: boolean } = {}) {
 }
 
 describe("graph routes", () => {
+  it("GET /graph/diff resolves both workspaces by name or id and passes maxEntities", async () => {
+    const { app, service } = await buildApp();
+    // "acme" resolves by name to ws1; "ws1" by id. Same workspace in the mock
+    // is fine - the route only forwards ids.
+    const ok = await app.inject({ method: "GET", url: "/graph/diff?from=acme&to=ws1&maxEntities=50" });
+    expect(ok.statusCode).toBe(200);
+    expect(service.diffGraph).toHaveBeenCalledWith("ws1", "ws1", { maxEntities: 50 });
+
+    const badQuery = await app.inject({ method: "GET", url: "/graph/diff?from=acme" });
+    expect(badQuery.statusCode).toBe(400);
+
+    const unknown = await app.inject({ method: "GET", url: "/graph/diff?from=acme&to=nope" });
+    expect(unknown.statusCode).toBe(404);
+  });
+
   it("POST entities returns 201 when created and 200 when merged", async () => {
     const { app, service } = await buildApp();
     const url = "/workspaces/ws1/graph/entities";

@@ -154,6 +154,27 @@ async function callTool(
           ),
         );
       }
+      case "diff_graph": {
+        const from = (args.from as string | undefined)?.trim();
+        const to = (args.to as string | undefined)?.trim();
+        if (!from || !to) return toolTextResult('"from" and "to" workspaces are required', true);
+        if (from === to)
+          return toolTextResult('"from" and "to" must be different workspaces', true);
+        // Resolve without creating: a typo here must not mint an empty
+        // workspace and answer with a misleading empty diff.
+        const workspaces = await gateway.listWorkspaces();
+        const resolveRef = (ref: string) =>
+          workspaces.find((w) => w.id === ref || w.name === ref);
+        const fromWs = resolveRef(from);
+        const toWs = resolveRef(to);
+        if (!fromWs) return toolTextResult(`workspace not found: ${from}`, true);
+        if (!toWs) return toolTextResult(`workspace not found: ${to}`, true);
+        return toolTextResult(
+          JSON.stringify(
+            await gateway.diffGraph(fromWs.id, toWs.id, args.maxEntities as number | undefined),
+          ),
+        );
+      }
       case "list_findings": {
         const ws = await gateway.getOrCreateWorkspace(workspaceName);
         const findings = await gateway.listFindings(ws.id, {

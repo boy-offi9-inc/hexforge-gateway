@@ -5,6 +5,23 @@ Knowledge Engine, the MCP agents, Auth, AI providers, Terminal chat, MCP Server
 Frontend, Plugin System) predates v1.3.27 — see `docs/ARCHITECTURE.md` for the
 full picture.
 
+## 1.20.0 — 2026-12-18
+
+- **feat(traffic)**: the capture producer (4A remainder) — the gateway can
+  now record traffic, not just import it. `POST
+  /workspaces/:id/capture-sessions` or the `start_capture_session` MCP tool
+  binds an HTTP recording proxy (ephemeral port unless asked); every request
+  driven through it lands as a JSONL traffic event. `stop_capture_session`
+  flushes the recording into the workspace as a `traffic-capture` artifact
+  and the event-driven indexer graphifies it — the identical shape a manual
+  import produces, so query/diff/report can't tell them apart. Plain HTTP is
+  recorded in full; TLS is never intercepted — CONNECT tunnels are recorded
+  as host:port events and piped blind. Ceilings mirror the import route
+  (5000 events / 5 MB, `truncated` reports the cut); empty sessions stop
+  cleanly and record nothing. Safety mirrors safe-by-default: loopback bind
+  only unless auth is on, session count capped at 8. 15 new tests (real
+  sockets incl. CONNECT tunnel + non-loopback refusal); 931 total green.
+
 ## 1.19.0 — 2026-12-18
 
 - **feat(graph)**: knowledge-graph diffing — the first cut of APK version

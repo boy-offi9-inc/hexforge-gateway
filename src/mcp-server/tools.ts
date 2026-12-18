@@ -852,6 +852,65 @@ export const META_TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    name: "start_capture_session",
+    description:
+      "Start a recording-proxy capture session for a workspace (the traffic-capture producer): the gateway binds an HTTP recording proxy on 127.0.0.1 (ephemeral port unless one is given) and every request driven through that proxy is recorded as a JSONL traffic event. Plain HTTP requests are recorded in full ({ method, url, status, contentType, durationMs }); TLS is never intercepted - CONNECT tunnels are recorded as host:port events and piped blind. Point a client's proxy setting (or curl -x) at host:port, generate traffic, then stop_capture_session. Returns { id, workspaceId, port, host, startedAt }. Capture ceilings mirror the import route (5000 events / 5 MB; further requests get 503 and truncated=true). Binds 127.0.0.1 only unless auth is on. Not destructive to the analysis target.",
+    annotations: {
+      title: "Start a capture session",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: workspaceProp,
+        port: {
+          type: "number",
+          minimum: 1024,
+          maximum: 65535,
+          description: "Proxy port. Omit for an ephemeral port.",
+        },
+        host: {
+          type: "string",
+          description: "Bind host. Defaults to 127.0.0.1 (CAPTURE_PROXY_HOST).",
+        },
+        source: {
+          type: "string",
+          description: "Optional note stored with the eventual capture artifact, e.g. 'phone traffic'.",
+        },
+      },
+    },
+  },
+  {
+    name: "stop_capture_session",
+    description:
+      "Stop a capture session and flush its recording: the JSONL lands in the workspace as a traffic-capture artifact (agent traffic, operation capture.record) and the event-driven knowledge indexer turns it into traffic-event entities on its own. Returns { artifactId, path, events, truncated }; an empty session stops cleanly with events: 0 and records no artifact. Cite the artifactId from findings.",
+    annotations: {
+      title: "Stop a capture session",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: workspaceProp,
+        sessionId: {
+          type: "string",
+          description: "The session id from start_capture_session.",
+        },
+        source: {
+          type: "string",
+          description: "Optional note stored with the capture artifact.",
+        },
+      },
+      required: ["workspace", "sessionId"],
+    },
+  },
+  {
     name: "record_traffic_capture",
     description:
       "Record a traffic capture into a workspace as a traffic-capture artifact: JSONL events ({ method, url, status?, contentType?, durationMs? } per line) or a HAR document, exported from mitmproxy/mitmweb ('File > export' or `mitmdump --set hardump=file.har`), a device-side collector, or pasted by hand. The file must contain at least one parsable event; the stored capture is the evidence file, and the knowledge graph indexes it asynchronously into traffic-event entities mapped to the url entities the requests hit. Returns { artifactId, path, events, truncated } - cite the artifactId from findings. Note: the capture's redacted shape (method, host, path, query-key NAMES) lands in the graph; query values, headers and bodies are never stored. This writes a workspace file and record (not destructive to the analysis target).",

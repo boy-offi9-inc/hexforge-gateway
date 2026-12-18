@@ -137,6 +137,25 @@ export async function recordTrafficCapture(
   return request<unknown>("POST", `/workspaces/${workspaceId}/traffic-captures`, body);
 }
 
+/** Start a recording-proxy capture session for a workspace (4A producer). */
+export async function startCaptureSession(
+  workspaceId: string,
+  body: { port?: number; host?: string; source?: string } = {},
+): Promise<unknown> {
+  return request<unknown>("POST", `/workspaces/${workspaceId}/capture-sessions`, body);
+}
+
+/** Stop a capture session; the recorded JSONL becomes a traffic-capture artifact. */
+export async function stopCaptureSession(
+  workspaceId: string,
+  sessionId: string,
+  source?: string,
+): Promise<unknown> {
+  return request<unknown>("POST", `/workspaces/${workspaceId}/capture-sessions/${sessionId}/stop`, {
+    source,
+  });
+}
+
 export async function queryGraph(
   entityId: string,
   filter: {

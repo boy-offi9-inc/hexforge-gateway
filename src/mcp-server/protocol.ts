@@ -113,6 +113,22 @@ async function callTool(
         const artifacts = await gateway.listArtifacts(ws.id, args.kind as string | undefined);
         return toolTextResult(JSON.stringify(artifacts));
       }
+      case "start_capture_session": {
+        const ws = await gateway.getOrCreateWorkspace(workspaceName);
+        const body: { port?: number; host?: string; source?: string } = {};
+        if (args.port !== undefined) body.port = args.port as number;
+        if (args.host !== undefined) body.host = args.host as string;
+        if (args.source !== undefined) body.source = args.source as string;
+        return toolTextResult(JSON.stringify(await gateway.startCaptureSession(ws.id, body)));
+      }
+      case "stop_capture_session": {
+        const sessionId = args.sessionId as string;
+        if (!sessionId) return toolTextResult('"sessionId" is required', true);
+        const ws = await gateway.getOrCreateWorkspace(workspaceName);
+        return toolTextResult(
+          JSON.stringify(await gateway.stopCaptureSession(ws.id, sessionId, args.source as string | undefined)),
+        );
+      }
       case "record_traffic_capture": {
         const content = args.content as string;
         if (!content) return toolTextResult('"content" is required', true);

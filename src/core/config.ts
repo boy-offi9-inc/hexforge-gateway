@@ -38,6 +38,12 @@ const envSchema = z.object({
   // explicitly named here.
   URL_GUARD_ALLOWED_HOSTS: z.string().optional(),
 
+  // Bind host for traffic-capture recording proxies (private roadmap 4A).
+  // Loopback by default for the same reason HOST is: a capture proxy is a
+  // listening socket. A non-loopback bind is refused while auth is off -
+  // same rule the gateway itself enforces, mirrored for sessions.
+  CAPTURE_PROXY_HOST: z.string().default("127.0.0.1"),
+
   SUPABASE_URL: z.string().url().optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
 

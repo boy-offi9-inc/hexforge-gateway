@@ -82,10 +82,29 @@ describe("diffGraph", () => {
     expect(diff.added).toHaveLength(0);
     expect(diff.removed).toHaveLength(0);
     expect(diff.summary.modified).toBe(1);
-    expect(diff.summary.unchanged).toBe(1);
+    expect(diff.summary.unchanged).toBe(0); // modified is its own bucket
     expect(diff.modified?.[0].from.name).toBe("com.acme.Keep.check(java.lang.String)");
     expect(diff.modified?.[0].to.name).toBe("com.acme.Keep.check(String)");
     expect(diff.summary.byType.method).toEqual({ added: 0, removed: 0, modified: 1 });
+  });
+
+  it("modified overflow sets truncated and the summary stays exact", async () => {
+    for (let i = 0; i < 4; i++) {
+      await graph.upsertEntity({
+        workspaceId: "mo-from",
+        type: "method",
+        name: `com.acme.K.f${i}(java.lang.String)`,
+      });
+      await graph.upsertEntity({
+        workspaceId: "mo-to",
+        type: "method",
+        name: `com.acme.K.f${i}(String)`,
+      });
+    }
+    const diff = await graph.diffGraph("mo-from", "mo-to", { maxEntities: 2 });
+    expect(diff.modified).toHaveLength(2);
+    expect(diff.summary.modified).toBe(4);
+    expect(diff.truncated).toBe(true);
   });
 
   it("different param counts stay distinct - an overload change is add+remove", async () => {

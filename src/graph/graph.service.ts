@@ -487,8 +487,9 @@ export async function diffGraph(
     if (!match) {
       added.push(e);
     } else if (e.type === "method" && match.name !== e.name) {
+      // a modified pair is its own bucket - counting it as unchanged too
+      // would make the summary over-count
       modified.push({ from: match, to: e });
-      unchanged += 1;
     } else {
       unchanged += 1;
     }
@@ -501,7 +502,8 @@ export async function diffGraph(
   added.sort(byName);
   removed.sort(byName);
   modified.sort((a, b) => byName(a.from, b.from));
-  const truncated = added.length > cap || removed.length > cap;
+  const truncated =
+    added.length > cap || removed.length > cap || modified.length > cap;
   return {
     added: added.slice(0, cap),
     removed: removed.slice(0, cap),

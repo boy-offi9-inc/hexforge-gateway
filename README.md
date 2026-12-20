@@ -16,11 +16,17 @@
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-8A4BC8?style=for-the-badge&logo=github&logoColor=white" alt="PRs welcome"></a>
 </div>
 
+<details>
+<summary><strong>▶ See it run: APK in, verified report out</strong></summary>
+<br>
+
 <div align="center">
   <a href="docs/images/hexforge-demo.gif"><img src="docs/images/hexforge-demo.gif" alt="HexForge demo: APK to verified report — decompile, capture, diff, verify" width="640"></a>
   <br>
   <sub>APK in, verified report out — every evidence citation re-checked against the files it cites.</sub>
 </div>
+
+</details>
 
 ---
 

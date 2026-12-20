@@ -28,6 +28,7 @@
   "scripts": {
     "dev": "tsx watch --exclude ./data --exclude ./.hexforge --exclude ./logs src/index.ts",
     "build": "tsc -p tsconfig.json",
+    "cli:install": "node scripts/hf-install.mjs",
     "prestart": "node scripts/ensure-dist.mjs",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",

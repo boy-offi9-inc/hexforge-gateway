@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import path from "node:path";
 import { buildServer } from "./core/server.js";
 import { config, isAiConfigured, isAuthEffectivelyEnabled } from "./core/config.js";
 import {
@@ -41,6 +42,7 @@ async function printPrettyBanner(caps: ConsoleCaps) {
       plugins: getLoadedPlugins(),
       inbox: inboxWatcher.watching,
       workspaces,
+      cliOnPath: hfCliOnPath(),
     },
     createConsoleUi(caps),
   );
@@ -85,14 +87,32 @@ async function printPlainBanner(baseUrl: string) {
     console.log("");
   }
 
-  console.log("Get started:");
+  console.log("Get started - in ANOTHER terminal (this one is the server's):");
   console.log(
     `  curl -X PUT ${baseUrl}/workspaces/by-name/my-project -d '{"targetLabel":"com.example.app"}' -H "Content-Type: application/json"`,
   );
-  console.log("  ./scripts/hf.sh ws my-project");
+  console.log("  ./scripts/hf.sh ws my-project      # or: npm run cli:install once, then just: hf ws my-project");
   console.log(`  curl ${baseUrl}/          # full cheat sheet with live data`);
   console.log("  Full API and guides: README.md and docs/.");
   console.log("");
+}
+
+/**
+ * Is an `hf` command already installed somewhere on PATH? Scans PATH for a
+ * file named `hf` without spawning a subprocess, so it works on any shell.
+ * Only used to pick the right banner hint ("in another terminal" vs the
+ * install command) - never a blocker for starting the Gateway.
+ */
+function hfCliOnPath(): boolean {
+  for (const dir of (process.env.PATH ?? "").split(":")) {
+    if (!dir) continue;
+    try {
+      if (existsSync(path.join(dir, "hf"))) return true;
+    } catch {
+      /* unreadable PATH entry - skip it */
+    }
+  }
+  return false;
 }
 
 async function main() {

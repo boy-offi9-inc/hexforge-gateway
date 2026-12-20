@@ -393,6 +393,8 @@ export interface BannerInfo {
   /** The resolved folder the inbox watcher is polling, or undefined when it's off. */
   inbox?: string;
   workspaces: { name: string }[];
+  /** Whether an `hf` command is already on PATH - false means the banner should say how to install it. */
+  cliOnPath?: boolean;
 }
 
 export function packageVersion(): string {
@@ -491,15 +493,17 @@ export function renderBanner(info: BannerInfo, u: ConsoleUi): string[] {
     );
   for (const w of warnings) out.push("", ...leadWrap(u, ` ${u.warn(u.g.warn)} `, w));
 
-  out.push(
-    "",
-    u.truncate(
-      ` ${u.mute("next")}  ${u.accent("hf ws my-project")}  ${u.mute("new workspace")}`,
-      u.width,
-    ),
-    u.truncate(`       ${u.accent("hf")}  ${u.mute("all commands")}`, u.width),
-    "",
-  );
+  // The hints live in the SERVER's terminal, but the hf commands belong in a
+  // second one - typing them here would feed the server's stdin (which reads
+  // nothing and just echoes the confusion). Say so, and if the CLI isn't
+  // installed yet, hand over the one command that fixes it.
+  const hints: string[] = [
+    info.cliOnPath
+      ? ` ${u.mute("next")}  ${u.mute("in another terminal:")}  ${u.accent("hf ws my-project")}  ${u.mute("new workspace")}`
+      : ` ${u.mute("next")}  ${u.mute("install the CLI from the repo folder:")}  ${u.accent("npm run cli:install")}`,
+    `       ${u.accent("hf")}  ${u.mute("all commands - run them from another terminal, not here")}`,
+  ];
+  for (const h of hints) out.push("", ...u.wrap(h, u.width));
   return out;
 }
 

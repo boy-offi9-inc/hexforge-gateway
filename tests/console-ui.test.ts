@@ -141,6 +141,18 @@ describe("renderBanner", () => {
     expect(widest(renderBanner(base, createConsoleUi(caps(columns))))).toBeLessThanOrEqual(columns);
   });
 
+  it("points hf hints at another terminal, not the server's own stdin", () => {
+    const text = renderBanner({ ...base, cliOnPath: true }, createConsoleUi(caps(100))).join("\n");
+    expect(text).toContain("in another terminal");
+    expect(text).toContain("not here");
+  });
+
+  it("offers the install command when hf is not on PATH, instead of a hint that can't run", () => {
+    const text = renderBanner({ ...base, cliOnPath: false }, createConsoleUi(caps(100))).join("\n");
+    expect(text).toContain("npm run cli:install");
+    expect(text).not.toContain("hf ws my-project");
+  });
+
   it("warns specifically when AUTH_ENABLED is set but there are no API_KEYS (auth is NOT active)", () => {
     const text = renderBanner(base, createConsoleUi(caps(100))).join("\n");
     expect(text).toContain("AUTH_ENABLED=true but API_KEYS is empty");

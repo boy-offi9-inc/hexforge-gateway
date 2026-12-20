@@ -497,13 +497,39 @@ export function renderBanner(info: BannerInfo, u: ConsoleUi): string[] {
   // second one - typing them here would feed the server's stdin (which reads
   // nothing and just echoes the confusion). Say so, and if the CLI isn't
   // installed yet, hand over the one command that fixes it.
-  const hints: string[] = [
+  // Wrapping plain text and styling per line afterwards: u.wrap() takes
+  // plain text, so styling first would let a wrap split an ANSI span at
+  // narrow widths (24-col phones) and bleed color across lines.
+  const CMD = "hf ws my-project";
+  const styleHintLine = (line: string): string => {
+    const at = line.indexOf(CMD);
+    if (at < 0) return u.mute(line);
+    return (
+      u.mute(line.slice(0, at)) +
+      u.accent(CMD) +
+      u.mute(line.slice(at + CMD.length))
+    );
+  };
+  const hints =
     info.cliOnPath
-      ? ` ${u.mute("next")}  ${u.mute("in another terminal:")}  ${u.accent("hf ws my-project")}  ${u.mute("new workspace")}`
-      : ` ${u.mute("next")}  ${u.mute("install the CLI from the repo folder:")}  ${u.accent("npm run cli:install")}`,
-    `       ${u.accent("hf")}  ${u.mute("all commands - run them from another terminal, not here")}`,
-  ];
-  for (const h of hints) out.push("", ...u.wrap(h, u.width));
+      ? u
+          .wrap(`in another terminal:  ${CMD}  (new workspace)`, u.width, " next  ", "       ")
+          .map(styleHintLine)
+      : [
+          ...u.wrap(
+            "install the CLI from the repo folder:  npm run cli:install",
+            u.width,
+            " next  ",
+            "       ",
+          ).map((l) => u.mute(l)),
+        ];
+  for (const h of hints) out.push("", h);
+  out.push(
+    ...u.wrap("all commands: hf  - run them from another terminal, not here", u.width, "       ", "       ").map(
+      (l) => u.mute(l),
+    ),
+    "",
+  );
   return out;
 }
 

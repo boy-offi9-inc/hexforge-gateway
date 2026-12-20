@@ -26,6 +26,7 @@ for (const dir of candidates) {
   try {
     mkdirSync(dir, { recursive: true });
     const probe = path.join(dir, ".hf-install-probe");
+    try { unlinkSync(probe); } catch {} // a crashed earlier run leaves the probe behind
     symlinkSync(hfSh, probe);
     unlinkSync(probe);
     target = dir;
